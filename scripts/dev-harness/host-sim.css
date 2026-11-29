@@ -23,3 +23,65 @@ body .panelControlBar {
 #form_sheld {
     white-space: nowrap;
 }
+
+/* 宿主顶栏抽屉皮肤 .drawer-content（TauriTavern/src/style.css:118-120、142-143、
+   5956-6006 逐条复刻）——壳根元素复用了这个类，宿主靠它拿背景/边框/圆角，
+   但它同时带着一套开合过渡：transition-behavior allow-discrete；开＝
+   @starting-style 从 inset(0 0 100% 0) 擦到 inset(0) 的 250ms 下拉；关＝
+   display:none 被离散过渡推迟 250ms 才生效（壳整块滞留再瞬间消失）。
+   壳是整高停靠块，shell.css .tt-shell 两态 transition:none 压掉，e2e 机判——
+   这里不复刻，harness 里就看不出压没压住。几何项（居中窄条/max-height/
+   min-width 450）同样复刻：壳对它们的逐项覆盖在 harness 里一并受检。 */
+:root {
+    --animation-duration: 125ms;
+    --animation-duration-2x: calc(var(--animation-duration) * 2);
+    --tt-drawer-hidden-clip: inset(0 0 100% 0);
+    --tt-drawer-hidden-translate: none;
+    --tt-drawer-easing: ease-in-out;
+}
+
+.drawer-content {
+    background-color: var(--SmartThemeBlurTintColor);
+    color: var(--SmartThemeBodyColor);
+    border-radius: 10px;
+    padding: 5px;
+    border: 1px solid var(--SmartThemeBorderColor);
+    min-width: 450px;
+    width: var(--sheldWidth);
+    overflow-y: hidden;
+    max-height: calc(100dvh - calc(var(--topBarBlockSize) + var(--bottomFormBlockSize, 0px)));
+    display: none;
+    position: absolute;
+    top: var(--topBarBlockSize);
+    left: 0;
+    right: 0;
+    margin: 0 auto;
+    backdrop-filter: blur(calc(var(--SmartThemeBlurStrength, 0px)));
+    -webkit-backdrop-filter: blur(calc(var(--SmartThemeBlurStrength, 0px)));
+    transition-property: height, display;
+    transition-duration: var(--animation-duration-2x);
+    transition-timing-function: ease-in-out;
+    transition-behavior: allow-discrete;
+}
+
+.drawer-content:is(.openDrawer, .closedDrawer) {
+    transition-property: clip-path, translate, display;
+    transition-timing-function: var(--tt-drawer-easing);
+}
+
+.drawer-content.closedDrawer {
+    clip-path: var(--tt-drawer-hidden-clip);
+    translate: var(--tt-drawer-hidden-translate);
+}
+
+.drawer-content.openDrawer {
+    display: block;
+    overflow-y: auto;
+    clip-path: inset(0);
+    translate: none;
+
+    @starting-style {
+        clip-path: var(--tt-drawer-hidden-clip);
+        translate: var(--tt-drawer-hidden-translate);
+    }
+}

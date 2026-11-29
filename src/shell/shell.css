@@ -36,6 +36,15 @@
     max-height: none;
     display: none;
     z-index: 30000;
+    /* 开合即时：宿主 .drawer-content 自带过渡（style.css:5975-6006）——
+       transition-behavior allow-discrete；开＝@starting-style 从
+       inset(0 0 100% 0) 擦到 inset(0) 的 250ms 下拉；关＝display:none 被离散
+       过渡推迟到 250ms 后才生效，壳整块滞留再瞬间消失。壳是整高停靠块不是
+       顶栏短抽屉，这套动画在真机上就是开合各「闪一下」（用户截图：开时只露
+       顶部一截）。两态都压掉；.openDrawer 态须单独压——宿主
+       :is(.openDrawer,.closedDrawer) 同特异度且改了 transition-property。
+       host-sim.css 复刻了宿主这几条，e2e 机判。 */
+    transition: none;
     /* 容器查询锚点：ApiTab 任务网格按壳宽（＝酒馆右栏宽）断点重排，
        断点写在 ApiTab 的 @container 规则里 */
     container-type: inline-size;
@@ -54,6 +63,9 @@
 .tt-shell.openDrawer {
     display: flex;
     flex-direction: column;
+    /* 见 .tt-shell 的 transition 注释：宿主 :is(.openDrawer,.closedDrawer) 规则
+       同特异度，关态压掉后开态还得再压一次 */
+    transition: none;
 }
 
 .tt-shell-title {

@@ -36,6 +36,31 @@ test('壳挂载：标题与版本在读', async ({ page }) => {
     await expect(page.locator('.tt-shell-version')).toHaveText(/^v\d+\.\d+\.\d+$/);
 });
 
+test('壳开合即时：不吃宿主 .drawer-content 的过渡（开无下拉擦出、关无滞留）', async ({ page }) => {
+    // host-sim.css 复刻了宿主 .drawer-content 的过渡（allow-discrete + 250ms
+    // clip-path 下拉）；.tt-shell 两态 transition:none 压掉，这里读计算样式机判
+    await page.goto(HARNESS_PATH);
+    const shell = page.locator('#ttToolkitShell');
+    const computed = () => shell.evaluate((el) => {
+        const s = getComputedStyle(el);
+        return { display: s.display, transitionProperty: s.transitionProperty, transitionDuration: s.transitionDuration, clipPath: s.clipPath };
+    });
+    // 关态：display 已是 none（宿主离散过渡会让它滞留 250ms）
+    expect((await computed()).display).toBe('none');
+    await page.locator('#tt-toolkit-wand-entry').click();
+    await expect(page.locator('.tt-tab-strip')).toBeVisible();
+    // 开态：零过渡、不在擦开中（宿主 @starting-style 会把壳裁成只剩顶部一截再
+    // 擦开；过渡没压住时这里读到的是插值中的 inset(0px 0px NN% 0px)。宿主
+    // .openDrawer 自带的 clip-path: inset(0) 不裁任何东西，留着无妨）
+    const open = await computed();
+    expect(open.transitionProperty).toBe('none');
+    expect(open.transitionDuration).toBe('0s');
+    expect(['none', 'inset(0px)']).toContain(open.clipPath);
+    await page.locator('.tt-shell-close').click();
+    // 关：类翻掉即 display none，不等任何过渡——读一次就定，不 poll（poll 会放过滞留）
+    expect((await computed()).display).toBe('none');
+});
+
 test('四页导航：tab 激活切换且面板跟随', async ({ page }) => {
     await openShell(page);
     const tabs = page.locator('.tt-tab-strip [role=tab]');
