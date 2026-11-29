@@ -8,6 +8,10 @@
 
 :root {
     --topBarBlockSize: 48px;
+    /* 仿宿主聊天栏宽（TauriTavern/src/style.css:92 默认 50vw；power-user.js
+       applyChatWidth 由「聊天宽度」滑块实时改写）。壳停靠块 .tt-shell 的宽度公式
+       吃这个变量——harness 顶栏滑块 / __TT_HARNESS_UI__.setChatWidth 改它 */
+    --sheldWidth: 50vw;
     /* 宿主字号基准＋输入区图标槽尺寸链（照抄 TauriTavern/src/style.css:96,107-109
        的 calc 公式——不定义则 #rightSendForm>div 图标槽零尺寸） */
     --mainFontSize: 15px;
@@ -78,6 +82,20 @@ body {
     opacity: 0.55;
 }
 
+/* 仿酒馆「聊天宽度」滑块（顶栏） */
+#topBar .harness-slider {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.75em;
+    opacity: 0.75;
+    white-space: nowrap;
+}
+
+#topBar .harness-slider input[type="range"] {
+    width: 110px;
+}
+
 #topBar .harness-actions {
     margin-left: auto;
     display: flex;
@@ -104,6 +122,12 @@ body {
     display: flex;
     flex-direction: column;
     min-height: 0;
+    /* 仿宿主三列几何（style.css:838：#sheld 宽 --sheldWidth 居中，两侧各空出
+       (100vw - --sheldWidth)/2）：这里用 flex 列容器里的定宽＋auto 外边距等价摆出
+       同一形状，右侧空栏即壳的停靠位。虚线栏界只为截图/e2e 可读，宿主无此线 */
+    width: var(--sheldWidth);
+    margin-inline: auto;
+    border-inline: 1px dashed var(--SmartThemeBorderColor);
 }
 
 #chat {

@@ -94,13 +94,15 @@
           <span class="tt-task-grid-cell tt-task-grid-cell--name">
             <span class="tt-task-label">批量设置</span>
           </span>
-          <span class="tt-task-grid-cell">
+          <span class="tt-task-grid-cell tt-task-grid-cell--provider">
+            <span class="tt-cell-label">服务商</span>
             <select class="tt-ctrl" :value="batchProviderId" :disabled="apis.followTavern" aria-label="批量服务商" @change="onBatchProviderChange">
               <option value="">（未选择）</option>
               <option v-for="p in apis.endpoints" :key="p.id" :value="p.id">{{ p.name || p.url }}</option>
             </select>
           </span>
-          <span class="tt-task-grid-cell">
+          <span class="tt-task-grid-cell tt-task-grid-cell--model">
+            <span class="tt-cell-label">模型</span>
             <TTCombobox
               :model-value="batchModel"
               :options="modelsOf(batchProviderId)"
@@ -111,7 +113,7 @@
               @update:model-value="onBatchModelInput"
             />
           </span>
-          <span class="tt-task-grid-cell tt-task-batch-actions">
+          <span class="tt-task-grid-cell tt-task-grid-cell--actions tt-task-batch-actions">
             <button type="button" class="tt-btn" :disabled="apis.followTavern || !batchReady" @click="applyBatch">应用到全部任务</button>
           </span>
         </div>
@@ -121,7 +123,8 @@
             <TTStatus v-if="profileStatus(t.id) === 'dangling'" tone="err">所选服务商已删除，请重新选择</TTStatus>
             <TTStatus v-else-if="profileStatus(t.id) === 'empty' && !apis.followTavern" tone="muted">未配置</TTStatus>
           </span>
-          <span class="tt-task-grid-cell" role="cell">
+          <span class="tt-task-grid-cell tt-task-grid-cell--provider" role="cell">
+            <span class="tt-cell-label">服务商</span>
             <select
               class="tt-ctrl"
               :value="apis.taskProfiles[t.id].providerId"
@@ -133,7 +136,8 @@
               <option v-for="p in apis.endpoints" :key="p.id" :value="p.id">{{ p.name || p.url }}</option>
             </select>
           </span>
-          <span class="tt-task-grid-cell" role="cell">
+          <span class="tt-task-grid-cell tt-task-grid-cell--model" role="cell">
+            <span class="tt-cell-label">模型</span>
             <TTCombobox
               :model-value="apis.taskProfiles[t.id].model"
               :options="modelsOf(apis.taskProfiles[t.id].providerId)"
@@ -144,7 +148,8 @@
               @update:model-value="onModelInput(t.id, $event)"
             />
           </span>
-          <span class="tt-task-grid-cell" role="cell">
+          <span class="tt-task-grid-cell tt-task-grid-cell--temp" role="cell">
+            <span class="tt-cell-label">温度</span>
             <input
               class="tt-ctrl"
               :value="apis.taskProfiles[t.id].temperature ?? ''"
@@ -157,7 +162,8 @@
               @change="onTemperatureInput(t.id, $event)"
             >
           </span>
-          <span class="tt-task-grid-cell" role="cell">
+          <span class="tt-task-grid-cell tt-task-grid-cell--think" role="cell">
+            <span class="tt-cell-label">思考</span>
             <select
               class="tt-ctrl"
               :value="apis.taskProfiles[t.id].reasoningEffort ?? ''"
@@ -494,6 +500,109 @@ function onSave(): void {
 /* 批量行按钮占温度＋思考两列（该行没有这两个数据格） */
 .tt-task-batch-actions {
     grid-column: 4 / -1;
+}
+
+/* 内联格标签：宽栏走表头不显示；窄栏表头隐去后每格自带（见下方 @container） */
+.tt-cell-label {
+    display: none;
+}
+
+/* ===== 窄栏重排（容器＝壳，壳宽＝酒馆右栏宽，随「聊天宽度」设置实时变） =====
+ * 宽栏（>600）：单行五列＋表头（五列控件的舒适下限；旧 560 浮层在这个
+ *   布局下用户实测「拥挤」，所以 600 以下不再硬塞一行）。
+ * 中栏（≤600）：两行——名字｜服务商｜模型 / 温度｜思考（思考占两格），
+ *   表头隐去、每格自带内联小标签。
+ * 窄栏（≤380）：三行两列——名字整行 / 服务商｜模型 / 温度｜思考。
+ * 断点按壳宽而非视口：壳停靠右栏，视口宽不等于栏宽。查询量的是壳的
+ * 内容盒（container-type: inline-size），壳 border-box 再加 12px 边框＋内边距。 */
+@container (max-width: 600px) {
+    .tt-task-grid-head {
+        display: none;
+    }
+
+    .tt-task-grid-row {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1.5fr);
+        grid-template-areas:
+            'name provider model'
+            'temp think think';
+        /* 行间距 sp-3：上一行的控件与下一行的控件是硬边对硬边（控件叠控件
+           口径 sp-3；sp-1 实测被 e2e 净距门判贴线） */
+        row-gap: var(--tt-sp-3);
+    }
+
+    /* 批量行无温度/思考格：第二行整行给按钮 */
+    .tt-task-batch {
+        grid-template-areas:
+            'name provider model'
+            'actions actions actions';
+    }
+
+    .tt-task-grid-cell {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 2px;
+    }
+
+    .tt-cell-label {
+        display: block;
+        font-size: var(--tt-fs-hint);
+        opacity: 0.65;
+    }
+
+    .tt-task-grid-cell--name {
+        grid-area: name;
+        flex-direction: row;
+        align-items: baseline;
+    }
+
+    .tt-task-grid-cell--provider {
+        grid-area: provider;
+    }
+
+    .tt-task-grid-cell--model {
+        grid-area: model;
+    }
+
+    .tt-task-grid-cell--temp {
+        grid-area: temp;
+    }
+
+    .tt-task-grid-cell--think {
+        grid-area: think;
+    }
+
+    /* 命名区域整格承接（含两列跨度）。不要再写 grid-column:auto——它会抹掉
+       grid-area 刚设的列起点，格子掉回自动放置（实测只剩 1fr 一列宽） */
+    .tt-task-batch-actions {
+        grid-area: actions;
+    }
+}
+
+@container (max-width: 380px) {
+    .tt-task-grid-row {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+        grid-template-areas:
+            'name name'
+            'provider model'
+            'temp think';
+    }
+
+    .tt-task-batch {
+        grid-template-areas:
+            'name name'
+            'provider model'
+            'actions actions';
+    }
+
+    /* 服务商行：信息块独占首行，按钮组折到下一行——否则三颗按钮（复位/
+       编辑/删除）把信息块挤成「不支持 / prefill」式的碎行 */
+    .tt-api-row {
+        flex-wrap: wrap;
+    }
+
+    .tt-api-row-main {
+        flex-basis: 100%;
+    }
 }
 
 /* 模型清单行：按钮夹在字段行与过滤框两个带边框控件之间，上下各留 sp-2

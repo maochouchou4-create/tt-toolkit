@@ -38,7 +38,7 @@ dist 新鲜度复验（commit 后、push 前，发布批必做）：再跑一次
 
 - dist 重建后**必须**重跑 `node scripts/dev-harness/build.mjs`（dist-harness/ 下是实体文件不是映射，忘了跑＝验证的是旧代码）。
 - `node scripts/dev-harness/serve.mjs` → http://127.0.0.1:4173/scripts/dev-harness/
-- 浏览器面机判＝`pnpm e2e`（@playwright/test，`playwright.config.ts` 自起 serve.mjs 于 4319 端口、用后即收）。**按需跑、不进七道门禁**——浏览器门要内核与网络栈，拖慢每次 commit；改壳层/UI 时手动跑。断言面＝DOM 挂载、交互逻辑与壳自身布局节奏（壳开合、tab 切换、跟随开关状态行、带边框控件到线净距）；CSS 依赖型 bug 仍须真机验（harness 无宿主样式表）。首次缺内核跑 `pnpm exec playwright install chromium`。
+- 浏览器面机判＝`pnpm e2e`（@playwright/test，`playwright.config.ts` 自起 serve.mjs 于 4319 端口、用后即收）。**按需跑、不进七道门禁**——浏览器门要内核与网络栈，拖慢每次 commit；改壳层/UI 时手动跑。断言面＝DOM 挂载、交互逻辑与壳自身布局节奏（壳开合、tab 切换、跟随开关状态行、带边框控件到线净距、右栏停靠几何与窄栏重排断点）；CSS 依赖型 bug 仍须真机验（harness 无宿主样式表，但 harness.css 仿了宿主三列几何：#sheld 定宽 --sheldWidth 居中）。首次缺内核跑 `pnpm exec playwright install chromium`。
 - 开壳正解：`document.getElementById('tt-toolkit-wand-entry').click()`。
 - 陷阱：`.extensionsMenuExtensionButton` 是条目内图标 div（无文本），按它找按钮永远 undefined；`display:none` 的壳里 `querySelectorAll` 照样列出隐藏 tab（假阳性），以 `innerText` 判可见性。
 - harness 存储在内存，刷新即丢端点等数据（正常现象，不是 bug）。
@@ -47,6 +47,7 @@ dist 新鲜度复验（commit 后、push 前，发布批必做）：再跑一次
 
 - tab 页面只用 TTCard/TTField/TTCombobox/TTStatus 组件与 .tt-btn/.tt-btn-row/.tt-check-row/.tt-ctrl/.tt-row 类拼装，禁止手写裸 label+select/input 组合与私有控件 CSS；原生 select/input/textarea 一律加 .tt-ctrl 取皮；字号/间距/控件高只用令牌（shell.css --tt-*），font-size 字面量只许出现在 ui/ 组件样式内（token 元素父链恒为基准字号），tab 与 shell.css 非 token 区禁止。
 - 控件到线净距：带边框控件（.tt-btn/.tt-ctrl/combobox/激活 tab 纽扣）到任何水平线（卡边/分隔线/相邻控件边框）≥ sp-2——文字行 sp-1 够，控件是实边框、贴线即「贴合」。含控件的分隔行竖向节奏走 .tt-row（单点），tab 内不手写这类行的竖向内边距；卡边归 TTCard（sp-3）。下限由 pnpm e2e 机判。
+- 壳＝右栏停靠块（用户裁决：不浮动、不拖动、不拉宽，只跟随酒馆三列宽度）：.tt-shell 的 top/right/width/height 镜像宿主 #sheld 与 #right-nav-panel.fillRight 的公式，宽度吃宿主 `--sheldWidth`（var() 必带 50vw 兜底——宿主未定义时整条 width 按 calc 失效）加 260px 地板；禁止 top/left/width 写死像素、禁止行内样式套几何（拖动路径已删）。壳是容器查询锚点（container-type: inline-size，量的是内容盒＝border-box − 12px）：tab 内窄宽重排一律走 `@container` 按壳宽断点，禁 @media 视口断点（停靠后视口宽≠栏宽）；现值 ≤600 两行、≤380 三行（ApiTab 任务网格）。harness 顶栏「聊天宽度」滑块＝仿 power-user.js applyChatWidth 改写 --sheldWidth，验证跟随。
 - 一个数据一个控件：同一字段禁止双控件拼功能（可输可选＝TTCombobox 单控件）。
 - 数据有无不改变布局结构：清单出现/消失只许发生在控件内部浮层，不许整行/整块冒出或行高突变。
 - 新控件需求先扩原语层再使用（缺什么补什么），不在单 tab 内特化。

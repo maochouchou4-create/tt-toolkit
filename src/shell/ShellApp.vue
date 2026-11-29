@@ -1,15 +1,15 @@
 <template>
   <!--
-    壳浮层：根元素复用宿主 .drawer-content 皮肤（#floatingPrompt 先例，
-    实证宿主渲染正常），openDrawer 为显示态。头行布局完全自持
-    （.tt-shell-controlbar）：不得复用宿主 .panelControlBar ——宿主
-    body .panelControlBar（style.css:879-888）是 position:absolute 的
-    右上角图标簇（原生浮层里只放把手/关闭等图标，index.html:8039-8045），
-    塞标题进去会被钉在浮层右上角压住正文（用户验收实测「标题行消失＋
-    显示乱飞」根因）。拖把手 id 必须是 <根id>header 且带 .drag-grabber
-    类（宿主 dragElement 契约）；图标用 Unicode 文本渲染——宿主
-    FontAwesome 字形在本扩展实测未渲染（空 div 零宽＝不可见不可抓），
-    不依赖字体才稳。
+    壳＝右栏停靠块（几何见 shell.css .tt-shell：宽度镜像宿主 --sheldWidth
+    三列公式，跟随酒馆「聊天宽度」设置；不浮动、不拖动——用户裁决）。
+    根元素复用宿主 .drawer-content 皮肤（#floatingPrompt 先例，实证宿主
+    渲染正常），openDrawer 为显示态。头行布局完全自持（.tt-shell-controlbar）：
+    不得复用宿主 .panelControlBar ——宿主 body .panelControlBar
+    （style.css:879-888）是 position:absolute 的右上角图标簇（原生浮层里
+    只放把手/关闭等图标，index.html:8039-8045），塞标题进去会被钉在浮层
+    右上角压住正文（用户验收实测「标题行消失＋显示乱飞」根因）。
+    关闭图标用 Unicode 文本渲染——宿主 FontAwesome 字形在本扩展实测
+    未渲染（空 div 零宽＝不可见不可点），不依赖字体才稳。
 
     pinnedOpen（两击 bug 根修，m03812 用户批准）：宿主全局自动收抽屉
     机制（script.js:14408-14447 $('html') touchstart/mousedown——点击
@@ -22,7 +22,6 @@
   -->
   <div id="ttToolkitShell" class="drawer-content flexGap5 tt-shell pinnedOpen" :class="{ openDrawer: store.open }">
     <div class="tt-shell-controlbar">
-      <div id="ttToolkitShellheader" class="drag-grabber tt-shell-grabber" title="拖动">⠿</div>
       <b class="tt-shell-title">TT 工具箱</b>
       <span class="tt-shell-version">v{{ version }}</span>
       <div class="tt-shell-close" title="收起" @click="store.toggle(false)">✕</div>
@@ -50,8 +49,7 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { attachHostDrag, getSavedMovingUIState } from '@/host';
+import { onBeforeUnmount, ref, watch } from 'vue';
 import { version } from '@/version';
 import { useShellStore } from './store';
 import type { ShellTab } from './types';
@@ -62,7 +60,6 @@ const tabHost = ref<HTMLElement | null>(null);
 // 每个 tab 一个专属容器（保持挂载、切换可见性）：mount 契约只在
 // 首次激活时执行一次，编辑态跨 tab 切换不丢
 const mountedTabs = new Map<string, HTMLElement>();
-let dragAttached = false;
 
 function ensureTabContainer(tab: ShellTab): HTMLElement {
     let container = mountedTabs.get(tab.id);
@@ -92,25 +89,7 @@ function syncActiveTab(): void {
     active.onActivate?.();
 }
 
-onMounted(() => {
-    dragAttached = attachHostDrag('ttToolkitShell');
-    if (!dragAttached) console.warn('[tt-toolkit][shell] 宿主 dragElement 不可用，浮层不可拖动（功能不受影响）');
-    // 拖动位置自恢复：dragElement 把位置写进宿主 movingUIState，但宿主的
-    // 恢复流程先于扩展挂载、覆盖不到本元素——挂载时自行读回套用。
-    // 只取 top/left/width/height：宿主的全字段套用会同时设 top+bottom 把
-    // 自适应高度的浮层拉伸变形（.tt-shell 无定高），right/bottom 有意不取
-    const el = document.getElementById('ttToolkitShell');
-    const saved = getSavedMovingUIState('ttToolkitShell');
-    if (el && saved) {
-        if (typeof saved.top === 'number') el.style.top = `${saved.top}px`;
-        if (typeof saved.left === 'number') el.style.left = `${saved.left}px`;
-        if (typeof saved.width === 'number') el.style.width = `${saved.width}px`;
-        if (typeof saved.height === 'number') el.style.height = `${saved.height}px`;
-        if (saved.margin) el.style.margin = saved.margin;
-    }
-});
-
-// tab 内容延迟到浮层首次打开才挂载（未打开时零初始化开销）
+// tab 内容延迟到壳首次打开才挂载（未打开时零初始化开销）
 watch(
     () => store.open,
     opened => {

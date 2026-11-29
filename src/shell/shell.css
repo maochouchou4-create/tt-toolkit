@@ -14,18 +14,31 @@
 }
 
 .tt-shell {
-    /* 固定定位走 #floatingPrompt 先例（style.css:5918 特化同源），
-       覆盖 .drawer-content 的居中窄条布局 */
+    /* 右栏停靠块（用户裁决：只做默认停靠，不浮动、不拖动、不拉宽）。
+       盒子镜像宿主三列几何，右栏宽与宿主自家侧栏 #right-nav-panel.fillRight
+       同一公式（style.css:6016-6055），top/height 镜像 #sheld（style.css:838）
+       ——酒馆「聊天宽度」滑块拖动时 power-user.js applyChatWidth 把
+       --sheldWidth 实时写进 documentElement，壳同帧跟随，零 JS。
+       var() 必带兜底：宿主未定义时整条 width 按 calc 失效退 auto。
+       下限 260px：宿主把聊天栏拉到近满宽（含手机竖屏强制满宽）时栏宽趋 0，
+       壳压在正文右侧保可用、不保不遮挡。
+       覆盖 .drawer-content（style.css:5956）的居中窄条布局：min-width 450 /
+       max-height / left+right+margin auto 逐项压掉。 */
     position: fixed;
     top: var(--topBarBlockSize, 48px);
-    right: 12px;
+    right: 0;
     left: auto;
-    width: min(560px, calc(100vw - 24px));
-    min-width: 100px;
-    min-height: 100px;
-    max-height: calc(100dvh - var(--topBarBlockSize, 48px) - 96px);
+    margin: 0;
+    width: max(260px, calc((100dvw - var(--sheldWidth, 50vw) - 2px) / 2));
+    height: calc(100dvh - var(--topBarBlockSize, 48px) - 1px);
+    min-width: 0;
+    min-height: 0;
+    max-height: none;
     display: none;
     z-index: 30000;
+    /* 容器查询锚点：ApiTab 任务网格按壳宽（＝酒馆右栏宽）断点重排，
+       断点写在 ApiTab 的 @container 规则里 */
+    container-type: inline-size;
     /* 字号两档＋基准：基准 1em（卡片标题/输入下拉正文/按钮/tab 纽扣）不设 token */
     --tt-fs-aux: 0.85em;   /* 字段标签、任务名、行内辅助文字 */
     --tt-fs-hint: 0.75em;  /* 卡片描述、状态徽标、提示行、版本号 */
@@ -44,43 +57,22 @@
 }
 
 .tt-shell-title {
-    margin-left: 6px;
+    margin-left: var(--tt-sp-1);
     user-select: none;
 }
 
 /* 头行：布局全自持（教训：复用宿主 .panelControlBar 会被其
    body .panelControlBar 绝对定位（style.css:879-888）钉到浮层右上角
    并压住正文——用户实测「标题行消失＋显示乱飞」）。宿主类此后仅允许
-   出现在根元素皮肤层（drawer-content/flexGap5）。 */
+   出现在根元素皮肤层（drawer-content/flexGap5）。关闭图标用 Unicode
+   文本渲染——宿主 FontAwesome 字形在本扩展实测未渲染（空 div 零宽＝
+   不可见不可点），不依赖字体才稳。 */
 .tt-shell-controlbar {
     display: flex;
     align-items: baseline;
     gap: 0;
     padding: 4px 4px 0 0;
-}
-
-/* 拖把手：Unicode 字符自持渲染（不依赖宿主 FontAwesome——fa 字形实测
-   未套上，空 div 零宽不可见不可抓）。必须显式声明 display/position：
-   宿主 .drag-grabber（style.css:852）是 display:none+position:absolute
-   （宿主自家把手靠配对 fa-solid 类撑回 display，我们不走 fa），不压掉
-   就在真实酒馆里隐形（harness 无宿主样式表，复现不出——m02276 用户
-   实测）。扩展 CSS 后于宿主 style.css 注入，同特异度我方胜。 */
-.tt-shell-grabber {
-    display: inline-block;
-    position: static;
-    font-size: 1em;
-    cursor: move;
-    user-select: none;
-    padding: 0 6px;
-    margin: 0 2px 0 0;
-    opacity: 0.65;
-    line-height: 1;
-    min-width: 1.2em;
-    min-height: 1em;
-}
-
-.tt-shell-grabber:hover {
-    opacity: 1;
+    flex-shrink: 0;
 }
 
 .tt-shell-version {
@@ -105,12 +97,13 @@
     opacity: 1;
 }
 
+/* 停靠态正文撑满壳高：tab 内容区（.tt-tab-host）自己滚，壳不滚 */
 .tt-shell-body {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    min-height: 200px;
-    max-height: 60vh;
+    flex: 1;
+    min-height: 0;
     overflow: hidden;
 }
 

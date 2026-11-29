@@ -164,3 +164,82 @@ test('控件到线净距：四页所有带边框控件到最近水平线 ≥ 8px
 
     expect(violations, '带边框控件贴线（< 8px）').toEqual([]);
 });
+
+// ---- 右栏停靠（壳几何镜像宿主三列：宽度＝(100dvw - --sheldWidth - 2px)/2） ----
+
+interface HarnessUi {
+    setChatWidth(vw: number): void;
+}
+
+/** 仿酒馆「聊天宽度」滑块：power-user.js applyChatWidth 把 `${chat_width}vw`
+ * 写进 documentElement 的 --sheldWidth；harness 同形接口。 */
+async function setChatWidth(page: Page, vw: number): Promise<void> {
+    await page.evaluate(v => {
+        (window as unknown as { __TT_HARNESS_UI__: HarnessUi }).__TT_HARNESS_UI__.setChatWidth(v);
+    }, vw);
+}
+
+test('右栏停靠：壳贴视口右缘、顶在顶栏下、不压聊天栏，宽度跟随聊天栏宽', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await openShell(page);
+    for (const vw of [50, 36, 60]) {
+        await setChatWidth(page, vw);
+        const g = await page.evaluate(() => {
+            const s = document.querySelector('#ttToolkitShell')!.getBoundingClientRect();
+            const chat = document.querySelector('#sheld')!.getBoundingClientRect();
+            const topBar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topBarBlockSize'));
+            return { left: s.left, right: s.right, top: s.top, bottom: s.bottom, width: s.width, chatRight: chat.right, vw: innerWidth, vh: innerHeight, topBar };
+        });
+        const expected = Math.max(260, (g.vw - (g.vw * vw) / 100 - 2) / 2);
+        expect(g.width, `--sheldWidth=${vw}vw：壳宽＝宿主右栏公式`).toBeCloseTo(expected, 0);
+        expect(g.right, '右缘贴视口').toBeCloseTo(g.vw, 0);
+        expect(g.top, '顶在顶栏下').toBeCloseTo(g.topBar, 0);
+        expect(g.bottom, '底缘贴视口（-1px 同 #sheld）').toBeCloseTo(g.vh - 1, 0);
+        expect(g.left, '不压聊天栏').toBeGreaterThanOrEqual(g.chatRight);
+    }
+    // 聊天栏近满宽（含手机竖屏强制满宽）：栏宽趋 0，壳压到 260px 地板、压在
+    // 正文右侧——保可用不保不遮挡（用户裁决：只做默认停靠，不做浮动态）
+    await setChatWidth(page, 90);
+    const floored = await page.evaluate(() => document.querySelector('#ttToolkitShell')!.getBoundingClientRect().width);
+    expect(floored, '地板 260px').toBeCloseTo(260, 0);
+});
+
+test('窄栏重排：任务网格按壳宽断点换行（≤380 三行 / ≤600 两行 / >600 单行表头）', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await openShell(page);
+    await page.getByRole('tab', { name: 'API' }).click();
+    const probe = async (vw: number) => {
+        await setChatWidth(page, vw);
+        return page.evaluate(() => {
+            const shell = document.querySelector('#ttToolkitShell')!.getBoundingClientRect().width;
+            const head = document.querySelector('.tt-task-grid-head')!;
+            const row = document.querySelector('.tt-task-grid-row:not(.tt-task-grid-head):not(.tt-task-batch)')!;
+            // 行数＝竖向区间合并后的段数（grid-area 的 ident 不会解析成行号，不能读
+            // gridRowStart；同一行各格因 align-items:center 顶边不齐，按区间重叠合并）
+            const tops = [...row.children].map(c => c.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+            let lines = 0;
+            let bottom = -Infinity;
+            for (const r of tops) {
+                if (r.top >= bottom - 1) lines += 1;
+                bottom = Math.max(bottom, r.bottom);
+            }
+            const label = getComputedStyle(row.querySelector('.tt-cell-label')!).display !== 'none';
+            const batchBtn = document.querySelector('.tt-task-batch-actions .tt-btn')!.getBoundingClientRect();
+            const batchRow = document.querySelector('.tt-task-batch')!.getBoundingClientRect();
+            return { shell, headShown: getComputedStyle(head).display !== 'none', lines, label, batchFullWidth: Math.abs(batchBtn.width - batchRow.width) < 2 };
+        });
+    };
+    // 容器查询量壳内容盒（＝border-box − 12px 边框＋内边距）
+    const narrow = await probe(62);
+    expect(narrow.shell).toBeLessThanOrEqual(392);
+    expect(narrow, '≤380：三行、表头隐去、内联标签').toMatchObject({ headShown: false, label: true, lines: 3 });
+    expect(narrow.batchFullWidth, '批量按钮整行占满').toBe(true);
+    const mid = await probe(36);
+    expect(mid.shell).toBeGreaterThan(392);
+    expect(mid.shell).toBeLessThanOrEqual(612);
+    expect(mid, '≤600：两行、表头隐去、内联标签').toMatchObject({ headShown: false, label: true, lines: 2 });
+    expect(mid.batchFullWidth, '批量按钮整行占满').toBe(true);
+    const wide = await probe(23);
+    expect(wide.shell).toBeGreaterThan(612);
+    expect(wide, '>600：单行＋表头、内联标签隐去').toMatchObject({ headShown: true, label: false, lines: 1 });
+});

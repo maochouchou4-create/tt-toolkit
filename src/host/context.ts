@@ -35,11 +35,6 @@ export interface TavernContextLike {
      * @sillytavern/script 裸导出 saveChat——对群聊 throw。
      */
     saveChat?: () => Promise<unknown>;
-    /** power_user 转发（st-context.js:235）：movingUIState 持久化浮层拖动位置 */
-    powerUserSettings?: {
-        movingUI: boolean;
-        movingUIState: Record<string, Record<string, unknown>>;
-    };
     /** 请求头装配（st-context.js:135 转发 script.js:1041 getRequestHeaders） */
     getRequestHeaders?: () => Record<string, string>;
     /** 宿主通用注入槽位表转发（st-context.js:158：extensionPrompts: extension_prompts） */

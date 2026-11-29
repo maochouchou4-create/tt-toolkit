@@ -20,8 +20,8 @@
  *      position:absolute 的右上图标簇（style.css:879-888），塞进壳头行
  *      会把标题钉到右上角压正文（用户实测「乱飞」根因）；fa-* 字形在
  *      扩展上下文实测不渲染（空 div 零宽）。布局与图标必须自持；
- *      允许的白名单＝根皮肤（drawer-content/flexGap5/scrollY）与
- *      宿主契约类（drag-grabber）。src/host/ 不扫（宿主上下文里造宿主
+ *      允许的白名单＝根皮肤（drawer-content/flexGap5/scrollY/pinnedOpen）。
+ *      src/host/ 不扫（宿主上下文里造宿主
  *      DOM 是合法的）。注释先剥离再匹配（源码注释常引用这些类名）。
  *   6. 宿主可变绑定活绑定纪律（settings 取用器化配套防复发）：src/host/
  *      内禁止快照转出形态（`export const X = <裸标识符>;`——含 TS 注解、
@@ -206,8 +206,8 @@ for (const spec of actual) {
 // ---- 5. 宿主 CSS 类黑名单（UI 面布局自持约束） ---------------------------
 
 // 黑名单＝宿主布局语义类＋图标字体类（见文件头职责 5 的理由）。
-// 允许项：根皮肤类（drawer-content/flexGap5/scrollY）与宿主契约类
-// （drag-grabber）不在黑名单内，自然放行。
+// 允许项：根皮肤类（drawer-content/flexGap5/scrollY/pinnedOpen）不在
+// 黑名单内，自然放行。
 const HOST_CLASS_BLACKLIST = new Set([
     'panelControlBar',
     'flex-container',

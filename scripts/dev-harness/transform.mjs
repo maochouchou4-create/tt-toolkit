@@ -12,7 +12,6 @@ export const STUBS = {
     'st-context.js': 'st_context',
     'SlashCommand.js': 'slash_command',
     'SlashCommandParser.js': 'slash_command_parser',
-    'RossAscends-mods.js': 'ross_ascends_mods',
     'power-user.js': 'power_user',
     'world-info.js': 'world_info',
     'personas.js': 'personas',

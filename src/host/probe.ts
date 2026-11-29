@@ -42,9 +42,6 @@ export function probeHost(): ProbeResult[] {
             const ctx = getTavernContext();
             return { present: ctx !== null, detail: ctx ? `chat=${ctx.chat?.length ?? 0} 条` : 'null' };
         }),
-        probe('宿主 jQuery（全局 $，dragElement 依赖）', () => {
-            return { present: typeof hostWindow.$ === 'function', detail: typeof hostWindow.$ };
-        }),
         probe('#extensionsMenu（魔棒菜单 DOM）', () => {
             const present = hasDocument() && document.querySelector('#extensionsMenu') !== null;
             return { present, detail: present ? '在场' : '未挂载（等待宿主创建）' };

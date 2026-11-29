@@ -30,7 +30,6 @@ const STUB_EXPORTS = {
     ],
     'scripts/extensions.js': ['extension_settings'],
     'scripts/events.js': ['eventSource', 'event_types'],
-    'scripts/RossAscends-mods.js': ['dragElement'],
     'scripts/power-user.js': ['power_user'],
     // personas 写回通道（host/personas.ts 导入面）＋世界书读取
     // （host/worldinfo.ts，生成参考链）＋findPersona（utils）

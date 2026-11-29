@@ -21,7 +21,7 @@ node scripts/dev-harness/serve.mjs
 | --- | --- |
 | `index.html` | 宿主 DOM 骨架（顶栏/#chat/#send_form/#extensionsMenu/#movingDivs）＋加载顺序锚 |
 | `harness.css` | 宿主骨架与皮肤模拟：SmartTheme 变量双主题、.drawer-content/.mes 等 |
-| `stubs.js` | 宿主 stub：`window.__TT_HARNESS__` 各键（与 dist 的全部外部 import 一一对应，**每键都是命名空间对象**——键内再按导出名解构）＋窗口级全局（`window.$`/`SillyTavern.getContext`/`quickReplyApi`/`toastr`）＋假聊天数据 |
+| `stubs.js` | 宿主 stub：`window.__TT_HARNESS__` 各键（与 dist 的全部外部 import 一一对应，**每键都是命名空间对象**——键内再按导出名解构）＋窗口级全局（`SillyTavern.getContext`/`quickReplyApi`/`toastr`）＋`__TT_HARNESS_UI__`（主题切换/重置/`setChatWidth` 仿聊天宽度滑块）＋假聊天数据 |
 | `dist-harness/` | **生成物**（build.mjs 产出，勿手改）——dist 全部 .js 逐文件重写后的 ESM 模块（chunk 间相对 import 原样保留；node 冒烟 chunk 不入内） |
 | `transform.mjs` | 转换单源（dist → dist-harness 的逐文件重写＋STUBS 对照表）：build.mjs 生成与 `scripts/smoke.mjs` 的产物漂移门共用——漂移门判据＝现 dist 过同一份转换与 dist-harness/ 逐字一致 |
 | `build.mjs` | 读 `dist/*.js` 逐文件调 transform.mjs 产出 `dist-harness/`；fail-fast 锁产物形状（BOOT DONE 标记恰一 chunk、入口零标记、外部 import 计数 >0） |
@@ -36,12 +36,11 @@ transform.mjs 按 STUBS 表 fail fast——先在 stubs.js 补对应键，再更
 - `events.js`：`event_types`（APP_READY/CHAT_CHANGED/MESSAGE_UPDATED/CHARACTER_MESSAGE_RENDERED/SETTINGS_LOADED）、`eventSource`（on/once/makeLast/makeFirst/removeListener/emit/emitAndWait）
 - `script.js`：`saveSettingsDebounced`（内存日志）、`chat_metadata`、`characters`、`this_chid`、`getRequestHeaders`、`substituteParams`（{{user}}/{{char}} 等替换）、`sendTextareaMessage`（真把消息追加进假聊天）
 - `extensions.js`：`extension_settings`（内存对象，storage 层 mutate 后落"盘"）
-- `st-context.js`：`getContext()`（chat/chatId/characterId/executeSlashCommandsWithOptions/powerUserSettings/extensionPrompts——含一个假记忆摘要槽位）
+- `st-context.js`：`getContext()`（chat/chatId/characterId/executeSlashCommandsWithOptions/extensionPrompts——含一个假记忆摘要槽位）
 - `SlashCommand.js` / `SlashCommandParser.js`：斜令注册（注册名打 console）
-- `RossAscends-mods.js`：`dragElement`（**真拖拽**：把手拖动壳并把位置写入 movingUIState，验证拖动与自恢复链路）
-- `power-user.js`：`power_user`（persona_description/movingUI/movingUIState）
+- `power-user.js`：`power_user`（persona_description）
 - `world-info.js`：`getWorldInfoPrompt`（固定桶返回）
-- 窗口全局：`window.$`（最小选择器→数组包装）、`SillyTavern.getContext`、`quickReplyApi`（内存 QR 集，含 deleteQuickReply）、`toastr`（console）
+- 窗口全局：`SillyTavern.getContext`、`quickReplyApi`（内存 QR 集，含 deleteQuickReply）、`toastr`（console）
 
 全部内存态：刷新即重置。ttlog 的 Tauri invoke ABI 在 harness 内缺席，自动熔断降级（只影响持久日志，不影响功能）。
 
@@ -56,4 +55,4 @@ transform.mjs 按 STUBS 表 fail fast——先在 stubs.js 补对应键，再更
 
 ## 布局自查基线（screenshots/）
 
-文字基线（当前四 tab：选项生成／API／人设／日志）：壳为抽屉浮层（复用宿主 .drawer-content 皮肤），明暗两主题（SmartTheme 变量）、窄视口不越界（`.tt-shell` 宽 `min(560px, 100vw - 24px)`）。历史一轮 Playwright 程序化审计（getBoundingClientRect 全子树越界＋文本溢出，`.tt-tab-host` 滚动可达豁免）：宽视口 1038×666 明暗两主题、窄视口 420×700 暗主题全零问题；壳拖拽（dragElement→movingUIState 写入）实测通过。留存六张（视口 1038×666，06 为 420×700）：`01` 底页（明）、`02` 壳·选项生成（明，含池旋钮）、`03` 壳·API（明）、`04` 壳·人设（暗）、`05` 壳·日志（明）、`06` 窄视口·选项生成（暗）——形态随版本演进时整体重拍替换，不逐张补丁。
+文字基线（当前四 tab：选项生成／API／人设／日志）：壳为右栏停靠块（v3.2.0 起；复用宿主 .drawer-content 皮肤，几何镜像宿主三列公式，宽度吃 `--sheldWidth` 跟随顶栏「聊天宽度」滑块，不可拖动），明暗两主题（SmartTheme 变量）。harness.css 仿宿主三列几何：`#sheld` 定宽 `--sheldWidth` 居中＋虚线栏界（宿主无此线，只为可读），右侧空栏即壳的停靠位。历史一轮 Playwright 程序化审计（getBoundingClientRect 全子树越界＋文本溢出，`.tt-tab-host` 滚动可达豁免）：宽视口 1038×666 明暗两主题、窄视口 420×700 暗主题全零问题；窄栏重排由 `pnpm e2e` 按壳宽断点机判（≤380 三行／≤600 两行／>600 单行表头）。留存六张（视口 1038×666，06 为 420×700）：`01` 底页（明）、`02` 壳·选项生成（明，含池旋钮）、`03` 壳·API（明）、`04` 壳·人设（暗）、`05` 壳·日志（明）、`06` 窄视口·选项生成（暗）——形态随版本演进时整体重拍替换，不逐张补丁。

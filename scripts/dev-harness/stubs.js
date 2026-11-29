@@ -294,44 +294,6 @@ import { MODEL_FIELDS } from './model-fields.mjs';
     };
 
     // --------------------------------------------------------
-    // RossAscends-mods dragElement stub：真拖拽（验证壳把手拖动与
-    // movingUIState 自恢复链路），实现按元素 id 找 `${id}header` 把手
-    // --------------------------------------------------------
-    function dragElement(wrapped) {
-        const el = wrapped?.[0];
-        if (!el || !el.id) return;
-        const handle = document.getElementById(`${el.id}header`);
-        if (!handle) return;
-        handle.style.cursor = 'move';
-        handle.addEventListener('mousedown', ev => {
-            ev.preventDefault();
-            const startX = ev.clientX;
-            const startY = ev.clientY;
-            const rect = el.getBoundingClientRect();
-            const onMove = e => {
-                el.style.left = `${rect.left + e.clientX - startX}px`;
-                el.style.top = `${rect.top + e.clientY - startY}px`;
-                el.style.right = 'auto';
-            };
-            const onUp = () => {
-                window.removeEventListener('mousemove', onMove);
-                window.removeEventListener('mouseup', onUp);
-                // 宿主 dragElement 落盘 movingUIState + saveSettingsDebounced；
-                // stub 同形（刷新后走壳挂载侧 getSavedMovingUIState 自恢复）
-                power_user.movingUIState[el.id] = {
-                    top: el.style.top,
-                    left: el.style.left,
-                    width: el.style.width,
-                    height: el.style.height,
-                };
-                saveSettingsDebounced();
-            };
-            window.addEventListener('mousemove', onMove);
-            window.addEventListener('mouseup', onUp);
-        });
-    }
-
-    // --------------------------------------------------------
     // world-info.js stub：固定桶返回（各 wi_* 注入模块可见真实形态）＋
     // 内存书库（loadWorldInfo 读取——生成参考链供给）
     // --------------------------------------------------------
@@ -416,13 +378,6 @@ import { MODEL_FIELDS } from './model-fields.mjs';
     // --------------------------------------------------------
     // 窗口级全局（宿主挂载形态）
     // --------------------------------------------------------
-    // window.$ 最小实现：字符串选择器 → 数组形态包装（[0]=元素，宿主 jQuery
-    // 同形消费）；tt-toolkit 只用它做存在探测与 dragElement 传参
-    window.$ = selector => {
-        if (typeof selector !== 'string') return [];
-        const el = document.querySelector(selector);
-        return el ? [el] : [];
-    };
     window.SillyTavern = { getContext };
 
     // quickReplyApi：内存 QR 集（API 面按 TauriTavern QuickReplyApi.js 核实：
@@ -476,7 +431,6 @@ import { MODEL_FIELDS } from './model-fields.mjs';
         st_context: { getContext },
         slash_command: { SlashCommand },
         slash_command_parser: { SlashCommandParser },
-        ross_ascends_mods: { dragElement },
         power_user: { power_user },
         world_info: { getWorldInfoPrompt, loadWorldInfo },
         // 桩表与 src/host/personas.ts 的导入面一一对应（smoke 侧的同一约束
@@ -490,8 +444,17 @@ import { MODEL_FIELDS } from './model-fields.mjs';
 
     // --------------------------------------------------------
     // harness UI：主题切换（SmartTheme 双主题模拟）＋ 假聊天楼层渲染
+    // ＋ 仿宿主「聊天宽度」滑块（power-user.js applyChatWidth 同形：把
+    // `${chat_width}vw` 写进 documentElement 的 --sheldWidth，壳停靠跟随）
     // --------------------------------------------------------
     window.__TT_HARNESS_UI__ = {
+        setChatWidth(vw) {
+            const n = Number(vw);
+            if (!Number.isFinite(n) || n < 0 || n > 100) return;
+            document.documentElement.style.setProperty('--sheldWidth', `${n}vw`);
+            const slider = document.getElementById('harness_chat_width');
+            if (slider) slider.value = String(n);
+        },
         toggleTheme() {
             document.body.classList.toggle('theme-dark');
             try {

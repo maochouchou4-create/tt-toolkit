@@ -21,6 +21,9 @@
             <button type="button" class="harness-btn" onclick="__TT_HARNESS_UI__.toggleChoiceGenerate()">生成/取消</button>
             <button type="button" class="harness-btn" onclick="__TT_HARNESS_UI__.toggleTheme()">切换主题</button>
             <button type="button" class="harness-btn" onclick="__TT_HARNESS_UI__.resetData()">重置数据</button>
+            <label class="harness-slider" title="仿酒馆「聊天宽度」滑块：实时改写 --sheldWidth，验证壳停靠跟随与窄栏重排">
+                聊天宽度 <input id="harness_chat_width" type="range" min="20" max="80" step="1" value="50" oninput="__TT_HARNESS_UI__.setChatWidth(this.value)">
+            </label>
         </div>
     </header>
 
