@@ -38,6 +38,13 @@ export interface ChoiceGenParams extends PoolGenParams {
      * 全部在假管线上跑）。
      */
     debugForceRaw: boolean;
+    /**
+     * 每楼选项块末尾固定画一条「转场推进」按钮（跳过当前情节、直奔下一个
+     * 时间节点的固定指令）。它是界面常量不是模型产物：不进提示词、不进
+     * 存档、不占 count 条数——v1 时代把它当 pinned 条目注入让模型「每次都写
+     * 一条」，池换血时随 pinned 机制一起没了；常量归渲染层才不会再被连带。
+     */
+    fixedTransition: boolean;
 }
 
 export interface ChoiceDomain {
@@ -60,6 +67,7 @@ export const DEFAULT_GEN_PARAMS: ChoiceGenParams = {
     maxChars: 120,
     clickBehavior: 'fill',
     debugForceRaw: false,
+    fixedTransition: true,
     ...DEFAULT_POOL_GEN_PARAMS,
 };
 
@@ -83,11 +91,11 @@ function clampParam(value: unknown, limits: { readonly min: number; readonly max
 }
 
 /**
- * gen 域七键逐字段显式重建（未知键丢弃）：字段清单即 ChoiceGenParams 的单一
+ * gen 域八键逐字段显式重建（未知键丢弃）：字段清单即 ChoiceGenParams 的单一
  * 事实源——退役旋钮在旧档里的残留（分类轮询/置顶超额/末段打乱三键与更早的
  * contextRounds 等）随任一读写通道首读即净，不做迁移机器。数值键在此钳值域
  * （手改存档的越界/非数值不落盘穿透）；clickBehavior 收枚举；池参数部分的
- * 值域钳制由 normalizePoolGenParams 承担（泛型透传多余字段，此处只挑七键
+ * 值域钳制由 normalizePoolGenParams 承担（泛型透传多余字段，此处只挑八键
  * 落盘）。
  */
 function normalizeGenParams(raw: Partial<ChoiceGenParams>): ChoiceGenParams {
@@ -98,6 +106,8 @@ function normalizeGenParams(raw: Partial<ChoiceGenParams>): ChoiceGenParams {
         maxChars: clampParam(merged.maxChars, GEN_PARAM_LIMITS.maxChars, DEFAULT_GEN_PARAMS.maxChars),
         clickBehavior: merged.clickBehavior === 'append' || merged.clickBehavior === 'send' ? merged.clickBehavior : 'fill',
         debugForceRaw: merged.debugForceRaw === true,
+        // 只有显式 false 才关：旧档无此键、坏值都回落「开」（缺省即有转场）
+        fixedTransition: merged.fixedTransition !== false,
         oversamplePct: merged.oversamplePct,
         autoGenerate: merged.autoGenerate,
     };

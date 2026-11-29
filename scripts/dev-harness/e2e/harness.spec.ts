@@ -2,7 +2,8 @@
  * dev-harness 浏览器面机判（pnpm e2e，按需——不进七道门禁）。
  *
  * 断言面＝DOM 挂载、交互逻辑与壳自身的布局节奏：壳挂载形态、四页导航
- * 切换、跟随开关与状态行联动、带边框控件到分界线的净距下限。选择器取
+ * 切换、跟随开关与状态行联动、带边框控件到分界线的净距下限、右栏停靠
+ * 几何与窄栏重排、壳开合即时、楼层选项块的「转场推进」固定席。选择器取
  * 仓内稳定锚（tt-shell 类名族、tab id、魔棒入口 id）；文案只锁语义关键
  * 词，整句单点在 task-profiles.ts。
  *
@@ -194,6 +195,8 @@ test('控件到线净距：四页所有带边框控件到最近水平线 ≥ 8px
 
 interface HarnessUi {
     setChatWidth(vw: number): void;
+    /** 往指定楼层 extra 写测试选项并重挂该楼（宿主重印语义）。 */
+    seedChoiceOptions(floorIndex: number, options?: { title: string; content: string }[]): boolean;
 }
 
 /** 仿酒馆「聊天宽度」滑块：power-user.js applyChatWidth 把 `${chat_width}vw`
@@ -267,4 +270,62 @@ test('窄栏重排：任务网格按壳宽断点换行（≤380 三行 / ≤600 
     const wide = await probe(23);
     expect(wide.shell).toBeGreaterThan(612);
     expect(wide, '>600：单行＋表头、内联标签隐去').toMatchObject({ headShown: true, label: false, lines: 1 });
+});
+
+/** 固定「转场推进」席：界面常量，每块末尾必画（设置开），不进楼层存档。 */
+interface FixedSeatProbe {
+    total: number;
+    lastFixed: boolean;
+    title: string;
+    /** 固定席不得带 data-idx（存档里没有它，点击委托按 idx 查档的路径不得命中） */
+    lastHasIdx: boolean;
+}
+
+async function fixedSeatProbe(page: Page): Promise<FixedSeatProbe[]> {
+    return page.evaluate(() => [...document.querySelectorAll('#chat .tt-choice-floor')].map(block => {
+        const buttons = [...block.querySelectorAll('.tt-choice-option')];
+        const last = buttons[buttons.length - 1];
+        return {
+            total: buttons.length,
+            lastFixed: last?.classList.contains('tt-choice-option--fixed') ?? false,
+            title: last?.querySelector('.tt-choice-option-title')?.textContent ?? '',
+            lastHasIdx: last?.dataset.idx !== undefined,
+        };
+    }));
+}
+
+test('转场固定席：每楼选项块末尾固定画「转场推进」，不进存档，关掉即无', async ({ page }) => {
+    await page.goto(HARNESS_PATH);
+    // 造档：0 楼与 2 楼（AI 楼）各写两条选项并按宿主重印语义重挂楼层
+    const seeded = await page.evaluate(() => {
+        const ui = (window as unknown as { __TT_HARNESS_UI__: HarnessUi }).__TT_HARNESS_UI__;
+        return [ui.seedChoiceOptions(0), ui.seedChoiceOptions(2)];
+    });
+    expect(seeded).toEqual([true, true]);
+    await expect(page.locator('#chat .tt-choice-floor')).toHaveCount(2);
+    // 末尾＝固定席（title 锁语义关键词）；两条模型选项在前
+    const on = await fixedSeatProbe(page);
+    expect(on).toEqual([
+        { total: 3, lastFixed: true, title: '转场推进', lastHasIdx: false },
+        { total: 3, lastFixed: true, title: '转场推进', lastHasIdx: false },
+    ]);
+    // 不进存档：楼层 extra 里仍只有两条模型选项
+    const stored = await page.evaluate(() => {
+        const chat = (window as unknown as { SillyTavern: { getContext(): { chat: Array<{ extra?: { ttToolkit?: { choice?: { options: unknown[] } } } }> } } }).SillyTavern.getContext().chat;
+        return [0, 2].map(i => chat[i]?.extra?.ttToolkit?.choice?.options?.length ?? -1);
+    });
+    expect(stored, '固定席不写进楼层存档').toEqual([2, 2]);
+    // 用户楼（1 楼）无块：固定席不单独给非 AI 楼或无档楼画块
+    expect(await page.locator('#chat .mes[mesid="1"] .tt-choice-floor').count()).toBe(0);
+    // 关掉设置 → 两块重画，固定席消失，模型选项仍在（不走 openShell：它会
+    // goto 重载页面，把刚造的楼层档冲掉）
+    await page.locator('#tt-toolkit-wand-entry').click();
+    await expect(page.getByLabel('末尾固定追加「转场推进」按钮（不占条数）')).toBeVisible();
+    const toggle = page.getByLabel('末尾固定追加「转场推进」按钮（不占条数）');
+    await toggle.uncheck();
+    await expect.poll(() => fixedSeatProbe(page).then(r => r.map(p => p.lastFixed))).toEqual([false, false]);
+    expect((await fixedSeatProbe(page)).map(p => p.total)).toEqual([2, 2]);
+    // 重开 → 回来
+    await toggle.check();
+    await expect.poll(() => fixedSeatProbe(page).then(r => r.map(p => p.lastFixed))).toEqual([true, true]);
 });

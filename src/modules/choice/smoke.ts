@@ -252,6 +252,19 @@ function runAssetPoolChecks(): void {
         && nonNumberRecovered === DEFAULT_GEN_PARAMS.count,
         `count=${clamped.count} min=${clamped.minChars} max=${clamped.maxChars} 非数恢复=${nonNumberRecovered}`,
     );
+
+    // 固定「转场推进」席开关（渲染层常量，不进生成数据）：缺省开、旧档无键
+    // 回落开、只有显式 false 才关、非布尔坏值回落开、关后可重开
+    choiceStorage.writeDomain(d => { d.gen.fixedTransition = false; });
+    const explicitlyOff = choiceStorage.readDomain().gen.fixedTransition === false;
+    choiceStorage.writeDomain(d => { (d.gen as unknown as Record<string, unknown>).fixedTransition = 'no'; });
+    const badValueBackOn = choiceStorage.readDomain().gen.fixedTransition === true;
+    choiceStorage.updateGenParams({ fixedTransition: DEFAULT_GEN_PARAMS.fixedTransition });
+    check(
+        '转场固定席开关：显式 false 关、非布尔坏值回落开、关后可重开、缺省开',
+        DEFAULT_GEN_PARAMS.fixedTransition === true && explicitlyOff && badValueBackOn && choiceStorage.readDomain().gen.fixedTransition === true,
+        `显式关=${String(explicitlyOff)} 坏值回开=${String(badValueBackOn)} 缺省=${String(DEFAULT_GEN_PARAMS.fixedTransition)}`,
+    );
 }
 
 /** 3) 注入：pool_entries 模块的候选风格呈现与空态（池规则并入模板，独立段已删）。 */
