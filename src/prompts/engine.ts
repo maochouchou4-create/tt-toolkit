@@ -4,7 +4,8 @@
  * 纯函数设计：宿主数据由 sources 层收集成 AssemblySources（普通数据
  * 对象）后传入——engine 不碰宿主 API，node 冒烟与浏览器共用同一条
  * 组装路径（dump 断言的可机判前提）。占位符替换全部确定性（{{user}}/
- * {{char}}/{{count}}/{{min_chars}}/{{max_chars}}——值由 sources 提供）。
+ * {{char}}/{{count}}/{{style_count}}/{{min_chars}}/{{max_chars}}＋转场席
+ * 四处——值由 sources 提供）。
  */
 
 import type {
@@ -18,6 +19,14 @@ import type {
     TextModule,
 } from './types';
 import { PERSONA_INJECTION_SOURCES } from './types';
+import {
+    TRANSITION_CLAUSE_TEXT,
+    TRANSITION_EXAMPLE_NOTE_TEXT,
+    TRANSITION_EXAMPLE_TEXT,
+    TRANSITION_FORMAT_TEXT,
+    TRANSITION_INSTRUCTION_TEXT,
+    TRANSITION_RULE_TEXT,
+} from './default-texts';
 import { definitionRowKeysFromSchema, renderCatalogDefinitions } from '@/modules/persona/catalog';
 
 /** 聊天历史条目（原始 user/assistant 楼层；<current_scene> 包裹在引擎内做）。 */
@@ -57,6 +66,14 @@ export interface AssemblySources {
     count: number;
     minChars: number;
     maxChars: number;
+    /**
+     * 「转场推进」席开合：开着＝{{count}} 条里固定一条 title 为「转场推进」、
+     * content 由模型按当前剧情具体写（规则 10／few-shot 示例／输出契约／
+     * 生成指令四处占位符随之展开，风格名额 {{style_count}}＝count−1）；
+     * 关着＝四处展开为空、{{style_count}}＝count。席位是模型产物不是界面
+     * 常量（玩家点它发出的就是这段正文），所以走提示词而不走渲染层。
+     */
+    transitionSeat: boolean;
 }
 
 /**
@@ -161,8 +178,20 @@ function resolvePersonaInjectContent(
 
 /** 组装管线占位符替换（确定性：值全部来自 sources）。 */
 function fillPlaceholders(content: string, sources: AssemblySources): string {
-    return content
+    const seat = sources.transitionSeat;
+    // 转场席四处先展开：示例正文自带 {{user}}/{{char}}，必须赶在名字占位符之前
+    // 入场，否则插进去的名字占位符没人再替换（整行规则自带前导换行——它接在
+    // 规则 9 之后独占一行）
+    const seated = content
+        .replaceAll('{{transition_rule}}', seat ? `\n${TRANSITION_RULE_TEXT}` : '')
+        .replaceAll('{{transition_clause}}', seat ? TRANSITION_CLAUSE_TEXT : '')
+        .replaceAll('{{transition_example}}', seat ? TRANSITION_EXAMPLE_TEXT : '')
+        .replaceAll('{{transition_example_note}}', seat ? TRANSITION_EXAMPLE_NOTE_TEXT : '')
+        .replaceAll('{{transition_format}}', seat ? TRANSITION_FORMAT_TEXT : '')
+        .replaceAll('{{transition_instruction}}', seat ? TRANSITION_INSTRUCTION_TEXT : '');
+    return seated
         .replaceAll('{{count}}', String(sources.count))
+        .replaceAll('{{style_count}}', String(Math.max(1, sources.count - (seat ? 1 : 0))))
         .replaceAll('{{min_chars}}', String(sources.minChars))
         .replaceAll('{{max_chars}}', String(sources.maxChars))
         .replaceAll('{{user}}', sources.userName || '用户')
@@ -248,15 +277,16 @@ function resolveInjectContent(
             return { content: wrapTag('external_memory', blocks.join('\n\n'), sources), note: `已搬入槽位：${keys}` };
         }
         case 'pool_entries': {
-            // 菜单模式：候选风格名单（多于所需，AI 按场面贴合挑选 count 个）
-            // ——风格决定每条选项的姿态与笔调，选项正文由模型按风格轴现场写；
+            // 菜单模式：候选风格名单（多于所需，AI 按场面贴合挑选 style_count 个
+            // ——转场席开着时比 count 少一，那个名额归「转场推进」）——风格决定
+            // 每条选项的姿态与笔调，选项正文由模型按风格轴现场写；
             // 逐名编号可见（dump 验收靠它）。
             const pool = sources.poolInjection;
             if (!pool) return { content: '', note: '池未启用（无池数据）' };
             if (pool.drawn.length === 0) {
                 return { content: '', note: '本聊天池为空' };
             }
-            const body = `【候选风格】本轮抽到的风格轴（共 ${pool.drawn.length} 个，候选可能多于实际所需）——按与当前场面的贴合度挑选 {{count}} 个使用，每条选项各用一个风格、不重复，未选中的不出现：\n${pool.drawn.map((name, i) => `${i + 1}. ${name}`).join('\n')}`;
+            const body = `【候选风格】本轮抽到的风格轴（共 ${pool.drawn.length} 个，候选可能多于实际所需）——按与当前场面的贴合度挑选 {{style_count}} 个使用，每条选项各用一个风格、不重复，未选中的不出现：\n${pool.drawn.map((name, i) => `${i + 1}. ${name}`).join('\n')}`;
             return { content: wrapTag('pool_entries', body, sources), note: `候选风格 ${pool.drawn.length} 个` };
         }
         // 防御分支：注入源类型新增而未接 case 时按「跳过留痕、不静默吞」

@@ -105,18 +105,6 @@
     outline-offset: 1px;
 }
 
-/* 固定「转场推进」席：虚线边框＋透明底——与模型选项（实线＋tint 底）同形
-   不同皮，一眼可辨是系统按钮；标题走正文色不抢强调色 */
-.tt-choice-option--fixed {
-    border-style: dashed;
-    background: transparent;
-}
-
-.tt-choice-option--fixed .tt-choice-option-title {
-    color: inherit;
-    font-weight: 500;
-}
-
 /* 标题＝行动标签：主题强调色（EmColor 明暗两版都可读） */
 .tt-choice-option-title {
     font-weight: 600;

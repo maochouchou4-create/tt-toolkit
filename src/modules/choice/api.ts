@@ -39,12 +39,14 @@ export interface ChoiceGenParams extends PoolGenParams {
      */
     debugForceRaw: boolean;
     /**
-     * 每楼选项块末尾固定画一条「转场推进」按钮（跳过当前情节、直奔下一个
-     * 时间节点的固定指令）。它是界面常量不是模型产物：不进提示词、不进
-     * 存档、不占 count 条数——v1 时代把它当 pinned 条目注入让模型「每次都写
-     * 一条」，池换血时随 pinned 机制一起没了；常量归渲染层才不会再被连带。
+     * 「转场推进」席：每批 count 条里固定占一条（title 固定「转场推进」），
+     * content 由模型按当前剧情**具体**写出跳过的时间段与落点——玩家点它发出
+     * 的就是这段正文，所以它是模型产物，走提示词不走渲染层，也占 count
+     * 名额（设 6 条＝5 条风格＋1 条转场）。v1 时代是 pinned 池条目，v2.0.0
+     * 池换血时随 pinned 机制连带没了；现在由提示词四处占位符承接（engine
+     * fillPlaceholders），席关着＝四处展开为空、风格名额回到 count。
      */
-    fixedTransition: boolean;
+    transitionSeat: boolean;
 }
 
 export interface ChoiceDomain {
@@ -67,7 +69,7 @@ export const DEFAULT_GEN_PARAMS: ChoiceGenParams = {
     maxChars: 120,
     clickBehavior: 'fill',
     debugForceRaw: false,
-    fixedTransition: true,
+    transitionSeat: true,
     ...DEFAULT_POOL_GEN_PARAMS,
 };
 
@@ -106,8 +108,8 @@ function normalizeGenParams(raw: Partial<ChoiceGenParams>): ChoiceGenParams {
         maxChars: clampParam(merged.maxChars, GEN_PARAM_LIMITS.maxChars, DEFAULT_GEN_PARAMS.maxChars),
         clickBehavior: merged.clickBehavior === 'append' || merged.clickBehavior === 'send' ? merged.clickBehavior : 'fill',
         debugForceRaw: merged.debugForceRaw === true,
-        // 只有显式 false 才关：旧档无此键、坏值都回落「开」（缺省即有转场）
-        fixedTransition: merged.fixedTransition !== false,
+        // 只有显式 false 才关：旧档无此键、坏值都回落「开」（缺省即有转场席）
+        transitionSeat: merged.transitionSeat !== false,
         oversamplePct: merged.oversamplePct,
         autoGenerate: merged.autoGenerate,
     };

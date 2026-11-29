@@ -12,10 +12,6 @@
  * 数据真相源＝楼层存档（persist.ts）；本渲染器不存展示副本，每次对账
  * 现读。选项文本是模型输出（不可信输入）：一律 createElement+textContent，
  * 禁 innerHTML（check-imports 机判）。
- *
- * 唯一不走存档的按钮＝「转场推进」固定席（FIXED_TRANSITION_OPTION）：界面
- * 常量，每块末尾必画（设置 fixedTransition 关则一笔不画），不进生成数据——
- * 老楼、失败楼、0 条楼都有它，生成管线（回收/补发）对它零感知。
  */
 import { getChatMessages, HOST_DOM, showToast, waitForResource } from '@/host';
 import { createTtlog } from '@/host/ttlog';
@@ -33,20 +29,6 @@ const FLOOR_CLASS = 'tt-choice-floor';
 // 卡片类名单源：构建处 className 与点击委托 closest 共用——两处各写一份
 // 字面量时半改类名＝委托找不到目标、点击静默死，单源从结构上杜绝漂移
 const OPTION_CLASS = 'tt-choice-option';
-
-// 固定席修饰类（与 OPTION_CLASS 同源纪律）：虚线边框＋透明底，一眼可辨
-// 「系统按钮」而非模型选项；点击委托靠 data-fixed 分流，不靠类名
-const OPTION_FIXED_CLASS = 'tt-choice-option--fixed';
-
-/**
- * 「转场推进」固定席：卡住时一键跳过当前情节、直奔下一个时间节点。
- * 文案沿用 v1 条目池 pinned 条目原句；点击交给 applyOption 的就是 content，
- * 与模型选项同一条点击行为设置（填入/追加/直接发送）。
- */
-export const FIXED_TRANSITION_OPTION = {
-    title: '转场推进',
-    content: '用一两句精炼的叙述完成时间跳跃或地点切换，快速进入下一段剧情。',
-} as const;
 
 // 幂等旗标走窗口级（nav 先例）：扩展重载会重新求值模块，模块级旗标归零
 // 而旧 observer/点击委托仍挂着——双份委托＝append 加倍、send 双发。
@@ -98,30 +80,9 @@ interface BlockInput {
     phase: GeneratePhase | null;
     error: string;
     hint: string;
-    /** 固定「转场推进」席位画不画（设置 gen.fixedTransition；进签名，改设置即重画）。 */
-    fixedTransition: boolean;
 }
 
-/**
- * 固定席按钮（不走存档）：data-fixed 标记分流点击；无 data-idx——存档里
- * 没有它，点击委托按存档查 idx 的路径不得命中。
- */
-function buildFixedOptionButton(floorIndex: number, hint: string): HTMLButtonElement {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = `${OPTION_CLASS} ${OPTION_FIXED_CLASS}`;
-    button.title = hint;
-    button.dataset.floor = String(floorIndex);
-    button.dataset.fixed = '1';
-    button.appendChild(textSpan('tt-choice-option-title', FIXED_TRANSITION_OPTION.title));
-    button.appendChild(textSpan('tt-choice-option-content', FIXED_TRANSITION_OPTION.content));
-    return button;
-}
-
-/**
- * 画一块：锚楼＝错误行→选项网格→「正在生成…」行；非锚楼只有选项网格。
- * 网格末尾（或 0 条时的独立网格）固定挂「转场推进」席位。
- */
+/** 画一块：锚楼＝错误行→选项网格→「正在生成…」行；非锚楼只有选项网格。 */
 function buildFloorBlock(input: BlockInput): HTMLElement {
     const container = document.createElement('div');
     container.className = FLOOR_CLASS;
@@ -158,14 +119,6 @@ function buildFloorBlock(input: BlockInput): HTMLElement {
             button.appendChild(textSpan('tt-choice-option-content', option.content));
             grid.appendChild(button);
         });
-        if (input.fixedTransition) grid.appendChild(buildFixedOptionButton(input.floorIndex, input.hint));
-        container.appendChild(grid);
-    } else if (input.fixedTransition) {
-        // 0 条楼（生成失败/生成中）：没有卡组也没有块头，固定席独立一格——
-        // 卡住时正需要它
-        const grid = document.createElement('div');
-        grid.className = 'tt-choice-grid';
-        grid.appendChild(buildFixedOptionButton(input.floorIndex, input.hint));
         container.appendChild(grid);
     }
 
@@ -200,7 +153,6 @@ function reconcile(): void {
     const anchorIndex = store.anchorFloorIndex;
     const anchorMessage = store.anchorMessage;
     const hint = behaviorHint();
-    const fixedTransition = choiceStorage.readDomain().gen.fixedTransition;
     let missingBlocks = 0;
 
     const floors = root.querySelectorAll(HOST_DOM.floor);
@@ -250,7 +202,6 @@ function reconcile(): void {
             phase: isAnchor ? store.phase : null,
             error: isAnchor ? store.error : '',
             hint,
-            fixedTransition,
         };
         const sig = `${JSON.stringify(stored?.options ?? [])}|${stored?.dropped ?? ''}`
             + `|${JSON.stringify({ ...input, stored: undefined })}`;
@@ -284,18 +235,12 @@ function reconcile(): void {
 /**
  * 点击委托（#chat 上一次性）：点击现场读档，不用渲染期快照——块可能是
  * 旧签名的残留，存档才是真值；null/越界拒点。只把 content 交给点击行为。
- * 固定席（data-fixed）不查存档：content 来自常量，关掉设置后残留的旧块
- * 点击仍走同一常量（无害：只是多一次可用的转场）。
  */
 function onOptionClick(event: MouseEvent): void {
     const target = event.target;
     if (!(target instanceof Element)) return;
     const button = target.closest<HTMLElement>(`.${OPTION_CLASS}`);
     if (button === null) return;
-    if (button.dataset.fixed === '1') {
-        applyOption(FIXED_TRANSITION_OPTION.content);
-        return;
-    }
     const floorIndex = Number(button.dataset.floor);
     const optionIndex = Number(button.dataset.idx);
     if (!Number.isInteger(floorIndex) || !Number.isInteger(optionIndex)) return;

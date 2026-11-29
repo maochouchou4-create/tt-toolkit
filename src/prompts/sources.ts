@@ -50,6 +50,8 @@ export async function collectAssemblySources(params: {
     minChars: number;
     maxChars: number;
     poolInjection?: PoolInjectionSupply | null;
+    /** 「转场推进」席开合（generator 从 choice 域读出传入；缺省关）。 */
+    transitionSeat?: boolean;
 }): Promise<AssemblySources> {
     const ch = currentCharacter();
     const card = ch?.data ?? {};
@@ -132,5 +134,6 @@ export async function collectAssemblySources(params: {
         count: params.count,
         minChars: params.minChars,
         maxChars: params.maxChars,
+        transitionSeat: params.transitionSeat === true,
     };
 }
