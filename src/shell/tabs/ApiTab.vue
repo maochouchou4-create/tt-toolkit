@@ -13,7 +13,7 @@
         还没有服务商
       </div>
 
-      <div v-for="p in apis.endpoints" :key="p.id" class="tt-api-row">
+      <div v-for="p in apis.endpoints" :key="p.id" class="tt-row tt-api-row">
         <div class="tt-api-row-main">
           <span class="tt-api-name">{{ p.name || '（未命名）' }}</span>
           <TTStatus v-if="p.noPrefill" tone="warn">不支持 prefill</TTStatus>
@@ -83,14 +83,14 @@
       </label>
       <TTStatus class="tt-task-follow-status" :tone="followTone">{{ apis.followStatus.text }}</TTStatus>
       <div class="tt-task-grid" role="table">
-        <div class="tt-task-grid-row tt-task-grid-head" role="row">
+        <div class="tt-row tt-task-grid-row tt-task-grid-head" role="row">
           <span class="tt-task-grid-cell tt-task-grid-cell--name" role="presentation" />
           <span class="tt-task-grid-cell" role="columnheader">服务商</span>
           <span class="tt-task-grid-cell" role="columnheader">模型</span>
           <span class="tt-task-grid-cell" role="columnheader">温度</span>
           <span class="tt-task-grid-cell" role="columnheader">思考</span>
         </div>
-        <div class="tt-task-grid-row tt-task-batch" role="presentation">
+        <div class="tt-row tt-task-grid-row tt-task-batch" role="presentation">
           <span class="tt-task-grid-cell tt-task-grid-cell--name">
             <span class="tt-task-label">批量设置</span>
           </span>
@@ -115,7 +115,7 @@
             <button type="button" class="tt-btn" :disabled="apis.followTavern || !batchReady" @click="applyBatch">应用到全部任务</button>
           </span>
         </div>
-        <div v-for="t in TASKS" :key="t.id" class="tt-task-grid-row" role="row">
+        <div v-for="t in TASKS" :key="t.id" class="tt-row tt-task-grid-row" role="row">
           <span class="tt-task-grid-cell tt-task-grid-cell--name" role="rowheader">
             <span class="tt-task-label">{{ t.label }}</span>
             <TTStatus v-if="profileStatus(t.id) === 'dangling'" tone="err">所选服务商已删除，请重新选择</TTStatus>
@@ -390,8 +390,14 @@ function onSave(): void {
     align-items: center;
     justify-content: space-between;
     gap: var(--tt-sp-2);
-    padding: var(--tt-sp-2) var(--tt-sp-1);
-    border-bottom: 1px dashed var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.3));
+    /* 竖向节奏走 .tt-row，此处只留本行特有的横向内边距 */
+    padding-inline: var(--tt-sp-1);
+}
+
+/* 分隔线只在行与行之间（相邻选择器），末行不留悬空线——否则紧随其后的
+   「新增服务商」按钮会贴着一条线（控件到线净距，e2e 机判） */
+.tt-api-row + .tt-api-row {
+    border-top: 1px dashed var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.3));
 }
 
 .tt-api-row-main {
@@ -455,7 +461,6 @@ function onSave(): void {
     grid-template-columns: minmax(5em, 0.9fr) minmax(0, 1.1fr) minmax(0, 1.5fr) minmax(4.5em, 0.6fr) minmax(0, 0.9fr);
     gap: var(--tt-sp-1) var(--tt-sp-2);
     align-items: center;
-    padding: var(--tt-sp-1) 0;
     border-bottom: 1px dashed var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.3));
 }
 
@@ -491,25 +496,28 @@ function onSave(): void {
     grid-column: 4 / -1;
 }
 
+/* 模型清单行：按钮夹在字段行与过滤框两个带边框控件之间，上下各留 sp-2
+   （加上 TTField 自带的 sp-1，控件到控件净距 sp-3） */
 .tt-api-model-edit {
     display: flex;
     align-items: center;
     gap: var(--tt-sp-2);
     flex: 1;
     min-width: 12em;
-    padding: var(--tt-sp-1) 0;
+    padding: var(--tt-sp-2) 0;
 }
 
 /* 动作行（只保留勾选/保存/取消）：按钮行排布走 .tt-btn-row，此处只留
-   这行特有的贴顶间距 */
+   这行特有的贴顶间距——上一行是带边框的清单框或按钮行，控件到控件取 sp-3 */
 .tt-api-actions {
-    padding-top: var(--tt-sp-2);
+    padding-top: var(--tt-sp-3);
 }
 
 /* 模型清单勾选筛选面：过滤行/滚动列表/空态。列表区常驻渲染，
-   max-height 与 TTCombobox 弹层同值先例（240px） */
+   max-height 与 TTCombobox 弹层同值先例（240px）。过滤框贴着下方的
+   清单框（它筛的就是这个框），底部留 sp-2 不贴框边 */
 .tt-api-model-filter {
-    padding: var(--tt-sp-1) 0;
+    padding: var(--tt-sp-1) 0 var(--tt-sp-2);
 }
 
 .tt-api-model-filter > .tt-ctrl {

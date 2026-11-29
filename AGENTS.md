@@ -38,14 +38,15 @@ dist 新鲜度复验（commit 后、push 前，发布批必做）：再跑一次
 
 - dist 重建后**必须**重跑 `node scripts/dev-harness/build.mjs`（dist-harness/ 下是实体文件不是映射，忘了跑＝验证的是旧代码）。
 - `node scripts/dev-harness/serve.mjs` → http://127.0.0.1:4173/scripts/dev-harness/
-- 浏览器面机判＝`pnpm e2e`（@playwright/test，`playwright.config.ts` 自起 serve.mjs 于 4319 端口、用后即收）。**按需跑、不进七道门禁**——浏览器门要内核与网络栈，拖慢每次 commit；改壳层/UI 时手动跑。断言面＝DOM 挂载与交互逻辑（壳开合、tab 切换、跟随开关状态行）；CSS 依赖型 bug 仍须真机验（harness 无宿主样式表）。首次缺内核跑 `pnpm exec playwright install chromium`。
+- 浏览器面机判＝`pnpm e2e`（@playwright/test，`playwright.config.ts` 自起 serve.mjs 于 4319 端口、用后即收）。**按需跑、不进七道门禁**——浏览器门要内核与网络栈，拖慢每次 commit；改壳层/UI 时手动跑。断言面＝DOM 挂载、交互逻辑与壳自身布局节奏（壳开合、tab 切换、跟随开关状态行、带边框控件到线净距）；CSS 依赖型 bug 仍须真机验（harness 无宿主样式表）。首次缺内核跑 `pnpm exec playwright install chromium`。
 - 开壳正解：`document.getElementById('tt-toolkit-wand-entry').click()`。
 - 陷阱：`.extensionsMenuExtensionButton` 是条目内图标 div（无文本），按它找按钮永远 undefined；`display:none` 的壳里 `querySelectorAll` 照样列出隐藏 tab（假阳性），以 `innerText` 判可见性。
 - harness 存储在内存，刷新即丢端点等数据（正常现象，不是 bug）。
 
 ## UI 原语纪律（src/shell/ui/）
 
-- tab 页面只用 TTCard/TTField/TTCombobox/TTStatus 组件与 .tt-btn/.tt-check-row/.tt-ctrl 类拼装，禁止手写裸 label+select/input 组合与私有控件 CSS；原生 select/input/textarea 一律加 .tt-ctrl 取皮；字号/间距/控件高只用令牌（shell.css --tt-*），font-size 字面量只许出现在 ui/ 组件样式内（token 元素父链恒为基准字号），tab 与 shell.css 非 token 区禁止。
+- tab 页面只用 TTCard/TTField/TTCombobox/TTStatus 组件与 .tt-btn/.tt-btn-row/.tt-check-row/.tt-ctrl/.tt-row 类拼装，禁止手写裸 label+select/input 组合与私有控件 CSS；原生 select/input/textarea 一律加 .tt-ctrl 取皮；字号/间距/控件高只用令牌（shell.css --tt-*），font-size 字面量只许出现在 ui/ 组件样式内（token 元素父链恒为基准字号），tab 与 shell.css 非 token 区禁止。
+- 控件到线净距：带边框控件（.tt-btn/.tt-ctrl/combobox/激活 tab 纽扣）到任何水平线（卡边/分隔线/相邻控件边框）≥ sp-2——文字行 sp-1 够，控件是实边框、贴线即「贴合」。含控件的分隔行竖向节奏走 .tt-row（单点），tab 内不手写这类行的竖向内边距；卡边归 TTCard（sp-3）。下限由 pnpm e2e 机判。
 - 一个数据一个控件：同一字段禁止双控件拼功能（可输可选＝TTCombobox 单控件）。
 - 数据有无不改变布局结构：清单出现/消失只许发生在控件内部浮层，不许整行/整块冒出或行高突变。
 - 新控件需求先扩原语层再使用（缺什么补什么），不在单 tab 内特化。

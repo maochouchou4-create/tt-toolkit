@@ -20,7 +20,9 @@ defineProps<{
 .tt-ui-card {
     border: 1px solid var(--SmartThemeBorderColor, #666);
     border-radius: 8px;
-    padding: var(--tt-sp-2) var(--tt-sp-3);
+    /* 卡边＝最外层分界线：贴卡底的带边框控件要 sp-3 才不贴线
+       （紧凑档口径，与 .tt-row 的「控件到线」下限同理，见 shell.css） */
+    padding: var(--tt-sp-3);
     margin-bottom: var(--tt-sp-2);
     background: var(--SmartThemeChatTintColor, transparent);
 }

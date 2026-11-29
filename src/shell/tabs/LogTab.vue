@@ -27,7 +27,7 @@
         </button>
         <div v-if="r.ok === false && r.error" class="tt-runlog-error">{{ r.error }}</div>
         <div v-if="r.optionTitles?.length" class="tt-runlog-titles">{{ r.optionTitles.join(' ｜ ') }}</div>
-        <div v-if="expanded === r.id" class="tt-runlog-body">
+        <div v-if="expanded === r.id" class="tt-row tt-runlog-body">
           <button type="button" class="tt-btn" @click="copyRecord(r)">复制全文</button>
           <div class="tt-runlog-section">请求（{{ r.endpointUrl }} · {{ r.contract }} · {{ r.stream ? '流式' : '非流式' }}）</div>
           <pre class="tt-runlog-pre">{{ r.requestText }}</pre>
@@ -201,9 +201,10 @@ async function copyRecord(r: RunRecord): Promise<void> {
     word-break: break-word;
 }
 
+/* 排障正文块：顶上一条实线分隔，竖向节奏走 .tt-row（「复制全文」钮
+   不贴线） */
 .tt-runlog-body {
     border-top: 1px solid var(--SmartThemeBorderColor, #666);
-    padding: var(--tt-sp-1) 0;
     display: flex;
     flex-direction: column;
     gap: var(--tt-sp-1);

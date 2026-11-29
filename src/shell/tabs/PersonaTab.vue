@@ -67,7 +67,7 @@
 
 <script setup lang="ts">
 import { TEXT, overwritePersonaGuarded, usePersonaStore } from '@/modules/persona';
-import { TTCard, TTStatus } from '@/shell/ui';
+import { TTCard, TTField, TTStatus } from '@/shell/ui';
 
 const store = usePersonaStore();
 
@@ -101,8 +101,9 @@ function onGreetingChange(event: Event): void {
 /* 人设 tab 私有布局与信息行（tt-persona- 前缀）；卡片/按钮/控件皮肤
    走原语层（按钮行的排布与间距走 .tt-btn-row），大编辑区 textarea 保留
    纯样式类 */
+/* 按钮行夹在两个带边框的大编辑区之间，控件到控件取 sp-3 */
 .tt-persona-actions {
-    margin-bottom: var(--tt-sp-2);
+    margin-bottom: var(--tt-sp-3);
 }
 
 /* persona/yaml 语境特化：等宽字体（皮肤在 .tt-ctrl--area 单点） */

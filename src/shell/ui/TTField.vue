@@ -30,7 +30,8 @@ defineProps<{
     flex-direction: column;
     align-items: stretch;
     gap: var(--tt-sp-1);
-    margin-bottom: var(--tt-sp-2);
+    /* 大编辑区下方接的多是按钮行（带边框控件），控件到控件取 sp-3 */
+    margin-bottom: var(--tt-sp-3);
 }
 
 .tt-ui-field :deep(select),

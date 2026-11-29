@@ -125,7 +125,9 @@
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
-    padding: 2px 4px;
+    /* 底部 sp-2：激活 tab 纽扣带实边框，离本条 border-bottom 太近就是
+       两条平行硬边（控件到线 ≥ sp-2 的口径，同 .tt-row） */
+    padding: 2px 4px var(--tt-sp-2);
     border-bottom: 1px solid var(--SmartThemeBorderColor, #666);
 }
 
@@ -257,4 +259,14 @@
    会把那一行撑成两行高 */
 .tt-btn-row--fixed {
     flex-wrap: nowrap;
+}
+
+/* 控件行节奏单点：行里放带边框控件（.tt-btn/.tt-ctrl/combobox）时，行到
+   分界线（自身 border、相邻行、卡边）的竖向净距取 sp-2。文字行 sp-1 就
+   够——字形不贴行盒边，看着自带呼吸感；控件是 1px 实边框，和分界线构成
+   两条平行硬边，同样的 4px 会被眼睛直接读成「贴住」。分隔线本身（虚/实、
+   上/下）是各行的装饰，留各行自写；本类只管竖向内边距，横向归各行。
+   下限由 e2e「控件到线 ≥ 8px」机判（harness.spec.ts） */
+.tt-row {
+    padding-block: var(--tt-sp-2);
 }
