@@ -1,6 +1,9 @@
 /**
  * 选项生成管线：组装（引擎）→ 请求（统一端点表＋共享客户端）
  * → 解析（response_format 主路径＋客户端兜底）→ 落档（该楼消息 extra）。
+ * 空正文失败面（用户裁决：保原生思考、宁多重试，不关思考躲）：正文空而
+ * 思维链非空→从思维链回收末个 options 数组（零成本）；仍空→同配置补发
+ * 一次；两次都空才报错。runlog 逐条留痕（recovery=reasoning/resend）。
  *
  * 组装结果（消息数组＋trace）每次生成后进 dump 设施——用户靠它核对
  * 各注入模块逐项可见。
@@ -20,7 +23,7 @@ import {
 import type { ModuleTrace } from '@/prompts';
 import { useRunlogStore } from '@/modules/runlog/store';
 import { choiceStorage } from './api';
-import { DEBUG_MALFORMED_RAW, parseOptions, type ParseReport } from './parse';
+import { DEBUG_MALFORMED_RAW, parseOptions, recoverOptionsFromReasoning, type ParseReport } from './parse';
 import { clearFloorOptions, latestAssistantFloorIndex } from './persist';
 import { drawPoolInjection } from './pool/storage';
 import { useChoiceStore } from './store';
@@ -66,14 +69,15 @@ export function toggleChoiceGeneration(): boolean {
  * 指错方向又看不到模型到底说了什么（两者是不同的信息，不是同一事实的
  * 两份来源）。
  *
- * - 正文为空＝上游静默拦截、或思维链耗尽输出预算（finish_reason 还可能
- *   谎报 stop）——空前缀无信息量，文案直接指向重试/换端点；
+ * - 正文为空＝走到这里时回收与补发都已做过了（见 generateOptions）：
+ *   真因指名上游已知形态（思考模式下答案写进思维链后直接停止），
+ *   文案指向再试/换端点；
  * - 正文非空＝模型有输出但抽不出选项——保留原文前缀 500 诊断面（坏 JSON
  *   骸骨、拒答语、纯散文都靠它定位）。
  */
 export function zeroOptionsMessage(report: ParseReport, rawText: string): string {
     if (isBlankResponseContent(rawText)) {
-        return '模型未返回任何内容（0 条选项）：可能被上游静默拦截，或思维链耗尽了输出预算（finish_reason 显示 stop 也不可信）——可直接重试，或更换端点后再试。';
+        return '模型未返回任何内容（0 条选项；思维链里也没有可回收的选项，已自动补发一次仍为空）——上游思考模式已知偶发：答案写进思维链后直接停止，finish_reason 仍报 stop。可再重试一次，或更换端点/模型后再试。';
     }
     return `解析得到 0 条选项（路径 ${report.path}）——原始输出：${rawText.slice(0, 500)}`;
 }
@@ -152,6 +156,7 @@ export async function generateOptions(): Promise<void> {
         // 输出契约日志口径随常量（契约按任务固化，两分支同值）
         const outputContract: GenerateRequestConfig['outputContract'] = TASK_PARAMS.choice.outputContract;
         let rawText: string;
+        let report: ParseReport;
         const assembly = await assembleCurrent();
         store.lastDump = assembly.dumpText;
         pendingMessages = assembly.messages;
@@ -170,18 +175,47 @@ export async function generateOptions(): Promise<void> {
                 requestText: serializeOutbound(pendingMessages),
                 responseText: DEBUG_MALFORMED_RAW,
             });
+            report = parseOptions(rawText, gen.count);
         } else {
             // 任务路由单点解析：未配置/悬空 fail fast，文案指路任务模型卡
             const route = resolveTaskRoute('choice');
             if (!route) throw routeUnavailableError('choice');
             const requestConfig = routeToRequestConfig('choice', route);
             handedToClient = true;
-            const result = await callGenerateEndpoint(assembly.messages, requestConfig, controller.signal);
-            rawText = result.content;
-            runId = result.runId;
+            // 一次尝试＝发请求＋解析＋（正文空而思维链非空时）回收思维链。
+            // 回收放任务层而非传输层：要用选项解析器（传输层不认识选项
+            // 契约），且必须排在补发之前——零成本的先试。上游思考模式偶发
+            // 「答案写进思维链、正文零字节、finish_reason=stop」
+            // （deepseek-ai/DeepSeek-V3 #1673），此前只能报「未返回任何内容」。
+            const attempt = async (): Promise<{ rawText: string; runId: number; report: ParseReport }> => {
+                const result = await callGenerateEndpoint(assembly.messages, requestConfig, controller.signal);
+                let parsed = parseOptions(result.content, gen.count);
+                if (parsed.options.length === 0 && isBlankResponseContent(result.content) && !isBlankResponseContent(result.reasoning)) {
+                    const recovered = recoverOptionsFromReasoning(result.reasoning, gen.count);
+                    if (recovered !== null) {
+                        parsed = recovered;
+                        runlogStore.enrich(result.runId, { recovery: 'reasoning' });
+                        console.info(`[tt-toolkit][choice] 正文空、思维链非空：回收思维链末个 options 数组得 ${recovered.options.length} 条（run#${result.runId}）`);
+                    }
+                }
+                return { rawText: result.content, runId: result.runId, report: parsed };
+            };
+            let outcome = await attempt();
+            if (outcome.report.options.length === 0 && isBlankResponseContent(outcome.rawText)) {
+                // 补发一次（用户裁决：保思考、宁多重试）：首发记录翻成失败并
+                // 留痕「已补发」——两次都空才报错，错误文案由 zeroOptionsMessage
+                // 指名真因。补发失败（抛错/取消）归 catch 同一路径，不另分支。
+                runlogStore.markFailed(outcome.runId, '正文为空（思维链里也没有可回收的选项），已自动补发一次');
+                console.warn(`[tt-toolkit][choice] 正文空（run#${outcome.runId}），同配置补发一次`);
+                const resent = await attempt();
+                if (resent.report.options.length > 0) runlogStore.enrich(resent.runId, { recovery: 'resend' });
+                outcome = resent;
+            }
+            rawText = outcome.rawText;
+            runId = outcome.runId;
+            report = outcome.report;
         }
 
-        const report = parseOptions(rawText, gen.count);
         if (report.options.length === 0) {
             const message = zeroOptionsMessage(report, rawText);
             if (runId !== null) runlogStore.markFailed(runId, message);

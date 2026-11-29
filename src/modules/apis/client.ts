@@ -39,8 +39,15 @@
  *     completion（:745-747），程序化消费语义更干净。
  * - 流式响应形态：ai-routes.js:422 encodeSseDataFrame 逐帧
  *   `data: {chunk}\n\n` / `data: [DONE]\n\n`——上游 OpenAI SSE 帧
- *   原样重帧，delta 在 `choices[0].delta.content`。
- * - 非流式响应形态：choices[0].message.content；错误体 json.error。
+ *   原样重帧，delta 在 `choices[0].delta.content`，思维链在
+ *   `choices[0].delta.reasoning_content`（流式 Rust 侧 stream.rs send_event
+ *   原样转发上游 data 载荷，finish_reason/reasoning_content 都不被改写）。
+ * - 非流式响应形态：choices[0].message.content（思维链 message.reasoning_content）；错误体 json.error。
+ * - 思考模式：ds v4/flash 系模型名在 custom 源下被宿主网关默认 thinking
+ *   enabled（只有 include_reasoning:false 才 disabled）——上游偶发「答案
+ *   写进思维链、正文空、finish_reason=stop」（deepseek-ai/DeepSeek-V3
+ *   #1673，基线 1.3%/轮），传输层把两条通道都交给任务层，失败面由任务层
+ *   回收/补发接住（见 GenerateResult.reasoning）。
  * - 请求头：script.js:1041 getRequestHeaders()（宿主适配层
  *   src/host/headers.ts 三级降级装配）。
  *
@@ -82,7 +89,10 @@ export interface GenerateRequestConfig {
     temperature?: number;
     stream: boolean;
     outputContract: OutputContract;
-    /** 思考强度（off＝不发送，见 ReasoningEffort 注释） */
+    /**
+     * 思考强度档位（off＝不发 reasoning_effort、改发 include_reasoning:false——
+     * 让「关」对宿主默认开思考的 ds v4/flash 系模型真生效；见 buildGenerateBody）
+     */
     reasoningEffort?: ReasoningEffort;
     /**
      * 请求级超时上限（秒，按任务固化于 TASK_PARAMS.timeoutSec）：到点自触发
@@ -93,7 +103,16 @@ export interface GenerateRequestConfig {
 }
 
 export interface GenerateResult {
+    /** 模型正文（已剥前导 <think> 包裹；思维链通道不混入——见 reasoning） */
     content: string;
+    /**
+     * 思维链通道全文（流式 delta.reasoning_content / 非流式 message.reasoning_content；
+     * 端点不下发则空串）。正文空而它非空＝上游「答案写进思维链」形态
+     * （deepseek-ai/DeepSeek-V3 #1673），任务层据此回收或补发。
+     */
+    reasoning: string;
+    /** 末帧 finish_reason（端点不下发则 null）；能返回到这里的不可能是 length（截断在传输层抛） */
+    finishReason: string | null;
     /** 请求走了流式还是非流式（GG 类假流式端点流式是硬需求） */
     streamed: boolean;
     /** 本次生成的 runlog 记录 id（任务层 enrich/markFailed 的目标句柄） */
@@ -328,7 +347,15 @@ export function buildGenerateBody(messages: GenerateMessage[], config: GenerateR
         // json_object 形态宿主原样透传（openai.rs:288-293）
         body.response_format = { type: 'json_object' };
     }
-    if (config.reasoningEffort && config.reasoningEffort !== 'off') {
+    if (config.reasoningEffort === 'off') {
+        // 「关」必须真关：宿主兼容网关对 ds v4/flash 系模型名（deepseek-v4*/
+        // deepseek-flash）默认 thinking enabled，只有请求带 include_reasoning:false
+        // 才写 thinking:{type:"disabled"}（deepseek.rs:66-71）；不发它，「关」只是
+        // 不发 reasoning_effort，模型照样思考。该字段不在 custom OpenAI 线格式
+        // 白名单里，不会透给非 DeepSeek 上游；酒馆主聊天同样按布尔下发此键
+        // （openai.js:4547 include_reasoning = show_thoughts），形态一致。
+        body.include_reasoning = false;
+    } else if (config.reasoningEffort) {
         // 思考强度（G3）：值域对齐 OpenAI reasoning_effort（low/medium/high）。
         // 宿主侧语义（复核 D:\code\repos\TauriTavern\src-tauri 施工 HEAD）：
         // ①入站捕获：chat_completion_dto.rs ChatCompletionGenerateRequestDto
@@ -338,10 +365,11 @@ export function buildGenerateBody(messages: GenerateMessage[], config: GenerateR
         //   回 openai 源则仅模型名白名单（o1/o3/gpt-5.x 系，openai.rs:
         //   188-199 → openai_reasoning.rs:41-46）转发、其余静默丢弃——
         //   端点模型名不在白名单时字段等于没发，换源前必读；
-        // ③ds 系模型名（deepseek-v4*/deepseek-flash）在 custom 源下命中
-        //   宿主兼容网关分支：补 thinking:{type:"enabled"} 并透传
-        //   reasoning_effort（deepseek.rs:58-81/184-189）——deepseek-flash
-        //   不带 thinking 时本就默认思考，语义无翻转。
+        // ③ds 系模型名在 custom 源下命中宿主兼容网关分支：补
+        //   thinking:{type:"enabled"} 并透传 reasoning_effort（deepseek.rs:
+        //   58-81/184-189）。开着思考＋json_object＋流式时上游有已知偶发
+        //   「答案写进思维链、正文空」（#1673）——失败面由任务层回收/补发
+        //   接住（choice generator / persona requestOnce），不靠关思考躲。
         // 上游接受度（带字段全 200 无错，四端点实测）：glm-5.3／
         // glm-5.3-flash／deepseek-flash／gemini 中转（中转是否消费字段
         // 由其自决，不报错即无害）。
@@ -432,7 +460,7 @@ export async function callGenerateEndpoint(
     const endpointUrl = config.identity.kind === 'host'
         ? (config.identity.customUrl || config.identity.reverseProxy || `宿主源:${config.identity.source}`)
         : normalizeApiBase(config.identity.url);
-    const commitRun = (ok: boolean, responseText: string, error?: string): number =>
+    const commitRun = (ok: boolean, responseText: string, error?: string, extra: { reasoningText?: string; finishReason?: string | null } = {}): number =>
         runlogStore.commit({
             at: new Date().toISOString(),
             task: config.task,
@@ -445,10 +473,11 @@ export async function callGenerateEndpoint(
             requestText,
             responseText,
             error,
+            ...extra,
         });
     const guard = startRequestTimeout(config.timeoutSec, signal);
     // 截断判定结果（try 外抛出防 catch 双记：截断记录须带半截正文供诊断）
-    let truncated: { content: string } | null = null;
+    let truncated: { content: string; reasoning: string; finishReason: string | null } | null = null;
     try {
         const response = await fetch(GENERATE_URL, {
             method: 'POST',
@@ -464,19 +493,15 @@ export async function callGenerateEndpoint(
             // 供上层提示与排障定位，Fail Fast 不吞。
             throw new Error(`生成端点拒绝请求，HTTP ${response.status}。响应体开头：${text.slice(0, 300)}`);
         }
+        let content: string;
+        let reasoning: string;
+        let finishReason: string | null;
         if (config.stream) {
-            const { content, finishReason } = await readStream(response);
-            if (finishReason === 'length') {
-                truncated = { content };
-            } else {
-                // commitRun 记原始 wire 正文（runlog 是排障设施，如实记端点
-                // 返回）；返回给任务层的是剥净思维链后的正文
-                return { content: stripReasoningWrapper(content), streamed: true, runId: commitRun(true, content) };
-            }
+            ({ content, reasoning, finishReason } = await readStream(response));
         } else {
             const data = (await response.json()) as {
                 id?: unknown;
-                choices?: Array<{ message?: { content?: string }; finish_reason?: string | null }>;
+                choices?: Array<{ message?: { content?: string; reasoning_content?: string; reasoning?: string }; finish_reason?: string | null }>;
                 error?: unknown;
             };
             // 错误信封先判（宿主把失败包装成 200 + 正常 chat.completion 壳，
@@ -488,12 +513,19 @@ export async function callGenerateEndpoint(
             // 两出口各写一份判断时 `{"error":""}` 会一边抛错一边放行）
             const upstreamError = readUpstreamError(data);
             if (upstreamError !== null) throw new HostApiError(upstreamError || '生成端点返回上游错误响应（error 键无文案）');
-            const content = data?.choices?.[0]?.message?.content ?? '';
-            if (data?.choices?.[0]?.finish_reason === 'length') {
-                truncated = { content };
-            } else {
-                return { content: stripReasoningWrapper(content), streamed: false, runId: commitRun(true, content) };
-            }
+            const message = data?.choices?.[0]?.message;
+            content = message?.content ?? '';
+            reasoning = message?.reasoning_content ?? message?.reasoning ?? '';
+            if (typeof reasoning !== 'string') reasoning = '';
+            finishReason = data?.choices?.[0]?.finish_reason ?? null;
+        }
+        if (finishReason === 'length') {
+            truncated = { content, reasoning, finishReason };
+        } else {
+            // commitRun 记原始 wire 正文与思维链（runlog 是排障设施，如实记端点
+            // 返回的两条通道）；返回给任务层的正文是剥净 <think> 包裹后的
+            const runId = commitRun(true, content, undefined, { reasoningText: reasoning, finishReason });
+            return { content: stripReasoningWrapper(content), reasoning, finishReason, streamed: config.stream, runId };
         }
     } catch (e) {
         // 到点中止在此转成超时错误再落记录：失败面必须带「超时」两个字，
@@ -507,6 +539,6 @@ export async function callGenerateEndpoint(
     // 截断：内容收到但被服务端 token 上限掐断——不捕它会伪装成下游解析失败。
     // 记录保留半截正文（排障可见掐在哪里），报错指名真因
     const message = '输出被截断（finish_reason=length，达到服务端 token 上限）——推理模型的思维链与正文共享上限；请更换输出上限更高的端点，或先用记忆插件折叠更早楼层压缩输入';
-    commitRun(false, truncated.content, message);
+    commitRun(false, truncated.content, message, { reasoningText: truncated.reasoning, finishReason: truncated.finishReason });
     throw new Error(message);
 }

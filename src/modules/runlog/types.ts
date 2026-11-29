@@ -32,6 +32,20 @@ export interface RunRecord {
     requestText: string;
     /** 超长截断加尾标；未发请求为空串 */
     responseText: string;
+    /**
+     * 思维链通道全文（传输层记录；端点不下发思维链则为空串——不设 undefined
+     * 以免「没记」与「记了但空」两态并存）。正文空而它非空＝上游「答案写进
+     * 思维链」形态（deepseek-ai/DeepSeek-V3 #1673）。超长截断加尾标。
+     */
+    reasoningText?: string;
+    /** 末帧 finish_reason（端点不下发则缺席；截断记录恒 'length'） */
+    finishReason?: string | null;
+    /**
+     * 本条结果怎么来的（任务层 enrich）：reasoning＝正文空、从思维链回收出
+     * 选项；resend＝上一条正文空（已 markFailed）、本条是同配置补发。缺席＝
+     * 一次成功。
+     */
+    recovery?: 'reasoning' | 'resend';
     /** choice 任务 enrich */
     parsePath?: string;
     /** choice 任务 enrich */

@@ -1167,12 +1167,27 @@ async function runApiChecks(): Promise<void> {
         && Array.isArray((pmPreset as { prompts?: unknown[] }).prompts)
         && (pmPreset as { prompts: unknown[] }).prompts.length === 4);
 
-    // reasoning_effort 纪律（off 不发已在基础形状断言——这里断言 high 发）
+    // 思考强度出站三态：high→reasoning_effort；off→include_reasoning:false
+    // （真关——宿主对 ds v4/flash 系模型名默认开思考，只有带此键才写
+    // thinking disabled；不发它「关」只是不发 reasoning_effort，模型照样思考）
+    // 且不发 reasoning_effort；缺省两键都不发。两键互斥（同时发＝语义打架）
     const bodyEffort = buildGenerateBody(
         [{ role: 'user', content: 'hi' }],
         { task: 'persona', identity: { kind: 'provider', url: 'https://a.example.com', key: 'k' }, model: 'm', stream: false, outputContract: 'prompt_only', reasoningEffort: 'high', timeoutSec: TASK_PARAMS.persona.timeoutSec },
     );
-    check('api：reasoning_effort＝high 注入（low/medium/high 档）', bodyEffort.reasoning_effort === 'high');
+    const bodyOff = buildGenerateBody(
+        [{ role: 'user', content: 'hi' }],
+        { task: 'persona', identity: { kind: 'provider', url: 'https://a.example.com', key: 'k' }, model: 'm', stream: false, outputContract: 'prompt_only', reasoningEffort: 'off', timeoutSec: TASK_PARAMS.persona.timeoutSec },
+    );
+    const bodyDefault = buildGenerateBody(
+        [{ role: 'user', content: 'hi' }],
+        { task: 'persona', identity: { kind: 'provider', url: 'https://a.example.com', key: 'k' }, model: 'm', stream: false, outputContract: 'prompt_only', timeoutSec: TASK_PARAMS.persona.timeoutSec },
+    );
+    check('api：思考强度出站三态（high→reasoning_effort；off→include_reasoning:false 且不发 reasoning_effort；缺省两键都不发；两键互斥）',
+        bodyEffort.reasoning_effort === 'high' && !('include_reasoning' in bodyEffort)
+        && bodyOff.include_reasoning === false && !('reasoning_effort' in bodyOff)
+        && !('reasoning_effort' in bodyDefault) && !('include_reasoning' in bodyDefault),
+        `high=${JSON.stringify({ re: bodyEffort.reasoning_effort, ir: bodyEffort.include_reasoning })} off=${JSON.stringify({ re: bodyOff.reasoning_effort, ir: bodyOff.include_reasoning })} def=${JSON.stringify({ re: bodyDefault.reasoning_effort, ir: bodyDefault.include_reasoning })}`);
 
     // SSE 帧状态机（经 callGenerateEndpoint 公共面）
     const originalFetch = globalThis.fetch;
@@ -1457,6 +1472,57 @@ async function runPersonaE2EChecks(): Promise<void> {
             writeJailbreakPreset('');
         }
 
+        // 正文空补发（上游思考模式「答案写进思维链后直接停」形态，
+        // deepseek-ai/DeepSeek-V3 #1673；用户裁决保思考、宁多重试）：策展段首发
+        // 回空正文 → 同配置补发一次 → 补发成功落地；首发记录翻失败留痕「补发」、
+        // 补发记录 recovery=resend。两次都空 → 两条都翻失败，策展段按既有口径
+        // 回退默认模板、链路不中断（人设不回收思维链——长篇散文的草稿不是定稿）
+        const stageFetch = globalThis.fetch;
+        const runlog = useRunlogStore();
+        const blankCuratorFetch = (blanksLeft: { n: number }): typeof fetch => (async (url: string | URL, init?: RequestInit) => {
+            const body = JSON.parse(String(init?.body ?? '{}')) as CapturedRequest['body'];
+            calls.push({ url: String(url), body });
+            if (stageOfRequest(body) === 'curator' && blanksLeft.n > 0) {
+                blanksLeft.n--;
+                return sseResponse('');
+            }
+            return sseResponse(replyForStage(body));
+        }) as typeof fetch;
+        try {
+            runlog.clear();
+            const callsBeforeBlank = calls.length;
+            globalThis.fetch = blankCuratorFetch({ n: 1 });
+            store.requestText = '补发试验';
+            await store.generate();
+            const blankStages = calls.slice(callsBeforeBlank).map(c => stageOfRequest(c.body));
+            const blankRecords = runlog.records.filter(r => r.task === 'persona');
+            check('端到端：策展段首发正文空→同配置补发一次成功（段序 curator,curator,personaGen,personaReview；首发记录翻失败留痕「补发」、补发记录 recovery=resend、结果落地不置回退旗）',
+                blankStages.join(',') === 'curator,curator,personaGen,personaReview'
+                && store.resultText === '姓名: 阿德\n年龄: 20' && store.schemaFallback === false && store.isProcessing === false
+                && blankRecords.length === 4
+                && blankRecords[0]?.ok === false && (blankRecords[0]?.error ?? '').includes('补发')
+                && blankRecords[1]?.ok === true && blankRecords[1]?.recovery === 'resend',
+                `stages=${blankStages.join(',')} records=${blankRecords.map(r => `${String(r.ok)}/${r.recovery ?? '-'}/${(r.error ?? '').slice(0, 14)}`).join(' | ')}`);
+
+            runlog.clear();
+            const callsBeforeBlank2 = calls.length;
+            globalThis.fetch = blankCuratorFetch({ n: 2 });
+            store.requestText = '补发仍空试验';
+            await store.generate();
+            const blankStages2 = calls.slice(callsBeforeBlank2).map(c => stageOfRequest(c.body));
+            const blankRecords2 = runlog.records.filter(r => r.task === 'persona');
+            check('端到端：策展段补发仍空→恰补发一次（不循环）、两条记录都翻失败，链路回退默认模板不中断（段序 curator,curator,personaGen,personaReview、回退旗置位）',
+                blankStages2.join(',') === 'curator,curator,personaGen,personaReview'
+                && store.schemaFallback === true && store.isProcessing === false && store.resultText === '姓名: 阿德\n年龄: 20'
+                && blankRecords2.length === 4
+                && blankRecords2[0]?.ok === false && (blankRecords2[0]?.error ?? '').includes('补发')
+                && blankRecords2[1]?.ok === false && blankRecords2[1]?.recovery === undefined
+                && blankRecords2[2]?.ok === true && blankRecords2[3]?.ok === true,
+                `stages=${blankStages2.join(',')} records=${blankRecords2.map(r => `${String(r.ok)}/${r.recovery ?? '-'}/${(r.error ?? '').slice(0, 14)}`).join(' | ')}`);
+        } finally {
+            globalThis.fetch = stageFetch;
+        }
+
         // 取消通道：挂起不响应的端点（只认 signal）＋「停止」→ 中断传播、
         // 互斥复位、结果不误写、取消不作错误弹报（lastRun.request 换种子
         // 证明第二次生成确已进入链路；轮询等 fetch 真被进入后才取消——
@@ -1564,11 +1630,13 @@ async function runPersonaE2EChecks(): Promise<void> {
         // 「API 返回为空」。用户可见面三件套机判：错误 toast 在场（toastr
         // 间谍临时接管、验毕删除）、结果框保持原值（falsy 判空下纯空白会
         // 静默成功并置空结果框——保留断言的前提是原值非空）、互斥态干净。
-        // 调用数只 +2：档案段这一关就抛了，第三段（审稿）压根没发
+        // 调用数只 +4：两段各「首发空＋补发仍空」各 2 次（补发机判见上方
+        // 补发试验），档案段这一关就抛了，第三段（审稿）压根没发
         const blankToastErrors: string[] = [];
         const blankWindow = globalThis as unknown as { toastr?: Record<string, (message: string) => void> };
         blankWindow.toastr = { error: message => { blankToastErrors.push(message); } };
         const resultBeforeBlank = store.resultText;
+        const callsBeforeBlank = calls.length;
         store.requestText = '空白正文试验';
         globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
             calls.push({ url: String(url), body: JSON.parse(String(init?.body ?? '{}')) as CapturedRequest['body'] });
@@ -1576,12 +1644,12 @@ async function runPersonaE2EChecks(): Promise<void> {
         }) as typeof fetch;
         try {
             await store.generate();
-            check('端到端：档案段空白正文抛「API 返回为空」（档案段 finalize 就抛，审稿轮压根没发：错误 toast 在场、结果框保持原值、互斥态干净）',
-                calls.length === 11
+            check('端到端：档案段空白正文抛「API 返回为空」（两段各首发空＋补发仍空，档案段 finalize 就抛，审稿轮压根没发：错误 toast 在场、结果框保持原值、互斥态干净）',
+                calls.length === callsBeforeBlank + 4
                 && resultBeforeBlank.length > 0 && store.resultText === resultBeforeBlank
                 && store.isProcessing === false && store.processingLabel === ''
                 && blankToastErrors.length === 1 && blankToastErrors[0].includes('API 返回为空'),
-                `toast=${JSON.stringify(blankToastErrors)} result=${store.resultText}`);
+                `calls=${calls.length - callsBeforeBlank} toast=${JSON.stringify(blankToastErrors)} result=${store.resultText}`);
         } finally {
             delete blankWindow.toastr;
         }

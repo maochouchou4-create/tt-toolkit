@@ -37,6 +37,7 @@ interface RunRecordSummary {
     parsePath?: string;
     optionCount?: number;
     dropped?: number;
+    recovery?: RunRecord['recovery'];
     error?: string;
 }
 
@@ -44,6 +45,13 @@ interface RunRecordSummary {
 function parseDetail(r: RunRecordSummary): string {
     if (r.parsePath === undefined) return '';
     return r.dropped !== undefined ? `${r.parsePath} 丢 ${r.dropped}` : r.parsePath;
+}
+
+/** 回收/补发标记（recovery enrich 后在场）：摘要行里一眼看出这条结果不是一次成功的。 */
+function recoveryDetail(r: RunRecordSummary): string {
+    if (r.recovery === 'reasoning') return '回收自思维链';
+    if (r.recovery === 'resend') return '补发成功';
+    return '';
 }
 
 /**
@@ -59,7 +67,7 @@ function summaryLine(r: RunRecordSummary): string {
     const paren = parseDetail(r);
     const detail = r.optionCount !== undefined ? `${r.optionCount} 条（${paren}）` : paren;
     const sec = (r.durationMs / 1000).toFixed(1);
-    const tail = [detail, `${sec}s`, r.model].filter(p => p !== '').join(' ');
+    const tail = [detail, recoveryDetail(r), `${sec}s`, r.model].filter(p => p !== '').join(' ');
     return `[tt-toolkit][runlog][${r.task}] run#${r.id} ok：${tail}`;
 }
 
@@ -76,6 +84,7 @@ export const useRunlogStore = defineStore('tt-runlog', {
                 id: this.nextId++,
                 requestText: clip(record.requestText, REQUEST_MAX),
                 responseText: clip(record.responseText, RESPONSE_MAX),
+                reasoningText: record.reasoningText !== undefined ? clip(record.reasoningText, RESPONSE_MAX) : undefined,
                 error: record.error !== undefined ? clip(record.error, ERROR_MAX) : undefined,
             };
             this.records.push(full);
@@ -85,14 +94,15 @@ export const useRunlogStore = defineStore('tt-runlog', {
             this.emitSummary(full);
             return full.id;
         },
-        /** choice 任务层补解析结论；摘要随最终态重发一行（同 run# 可对账）。 */
-        enrich(id: number, patch: { parsePath?: string; optionCount?: number; dropped?: number; optionTitles?: string[] }): void {
+        /** 任务层补解析结论/回收标记；摘要随最终态重发一行（同 run# 可对账）。 */
+        enrich(id: number, patch: { parsePath?: string; optionCount?: number; dropped?: number; optionTitles?: string[]; recovery?: RunRecord['recovery'] }): void {
             const record = this.records.find(r => r.id === id);
             if (!record) return;
             if (patch.parsePath !== undefined) record.parsePath = patch.parsePath;
             if (patch.optionCount !== undefined) record.optionCount = patch.optionCount;
             if (patch.dropped !== undefined) record.dropped = patch.dropped;
             if (patch.optionTitles !== undefined) record.optionTitles = patch.optionTitles;
+            if (patch.recovery !== undefined) record.recovery = patch.recovery;
             this.emitSummary(record);
         },
         /** 翻转最终态为失败并写摘要（传输已 commit 的记录由任务层二次定性）。 */

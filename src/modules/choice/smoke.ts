@@ -12,7 +12,7 @@ import { TASK_PARAMS } from '@/modules/apis/task-defaults';
 import { routeUnavailableError, mutateTaskProfiles, readTaskProfiles, resolveTaskRoute, writeTaskProfiles, type TaskProfilesDomain } from '@/modules/apis/task-profiles';
 import { useRunlogStore } from '@/modules/runlog/store';
 import { createEndpoint, readApiDomain, writeApiDomain } from '@/modules/apis/storage';
-import { DEBUG_MALFORMED_RAW, parseOptions } from './parse';
+import { DEBUG_MALFORMED_RAW, parseOptions, recoverOptionsFromReasoning } from './parse';
 import { choiceStorage, DEFAULT_GEN_PARAMS, GEN_PARAM_LIMITS, GLOBAL_CHOICE_KEY } from './api';
 import { applyOption, cancelGeneration, generateOptions, toggleChoiceGeneration, zeroOptionsMessage } from './generator';
 import { clearFloorOptions, latestAssistantFloorIndex, readFloorOptions, writeFloorOptions } from './persist';
@@ -1289,6 +1289,150 @@ async function runRunlogChecks(): Promise<void> {
     }
 }
 
+/** 流式桩：按帧序列回 SSE（与 persona smoke 的 fakeSSEStream 同构，带 cancel）。 */
+function sseResponseOf(frames: string[]): Response {
+    const encoder = new TextEncoder();
+    const queue = frames.map(f => encoder.encode(f));
+    return {
+        ok: true,
+        status: 200,
+        body: {
+            getReader: () => ({
+                read: async () => queue.length > 0 ? { done: false, value: queue.shift() } : { done: true },
+                cancel: async () => undefined,
+            }),
+        },
+    } as unknown as Response;
+}
+
+/** 单帧 data 载荷：delta 任意键（content / reasoning_content），可选 finish_reason。 */
+function frameOf(delta: Record<string, string>, finish?: string): string {
+    return `data: ${JSON.stringify({ choices: [{ delta, ...(finish ? { finish_reason: finish } : {}) }] })}\n\n`;
+}
+
+const RECOVERY_VALID_JSON = JSON.stringify({ options: [
+    { title: '推门而入', content: '你推开门，走进昏暗的房间。' },
+    { title: '转身离开', content: '你转身离开，脚步声在走廊里回荡。' },
+    { title: '敲三下', content: '你抬手在门板上敲了三下，等待回应。' },
+] });
+
+/**
+ * 空正文失败面机判（上游思考模式「答案写进思维链、正文零字节、finish_reason
+ * 仍报 stop」形态，deepseek-ai/DeepSeek-V3 #1673；用户裁决保思考、宁多重试）：
+ * ①回收器只认思维链里末个 "options":[…] 字面量（草稿/格式说明/候选清单
+ * `[标题]` 都不采）；②传输层把思维链通道接住（流式 delta.reasoning_content
+ * 累积、finish_reason 入记录）；③端到端：正文空＋思维链有 JSON → 回收成功、
+ * 不补发、记录 recovery=reasoning；④正文空＋思维链无 JSON → 同配置补发一次
+ * 成功、首发记录翻失败留痕、补发记录 recovery=resend；⑤两次都空 → 报错文案
+ * 指名真因、恰补发一次不循环、两条记录都失败。
+ */
+async function runReasoningRecoveryChecks(): Promise<void> {
+    // ① 回收器纯函数面
+    const draft = '{"options":[{"title":"草稿","content":"被否掉的候选"}]}';
+    const reasoning = `用户要 3 条选项。先想想……格式是 {"options":[...]}，字段 title/content。\n草稿：${draft}\n不对，语气太干了，重写：\n最终答案：\n${RECOVERY_VALID_JSON}\n就这些。`;
+    const recovered = recoverOptionsFromReasoning(reasoning, 3);
+    check('思维链回收：只认末个 "options":[…] 字面量（前面的草稿/格式说明不采），走同一解析链得 3 条',
+        recovered !== null && recovered.path === 'json' && recovered.options.length === 3 && recovered.options[0]?.title === '推门而入',
+        `report=${recovered ? `${recovered.path}/${recovered.options.map(o => o.title).join(',')}` : 'null'}`);
+    const proseOnly = '候选：[推门] [离开] [敲三下]\n还得再想想，没定稿。';
+    check('思维链回收：无 JSON 定稿（只有候选清单 [标题] 散文）→ null，不拿括号回退凑数（回收错的比补发一次更糟）',
+        recoverOptionsFromReasoning(proseOnly, 3) === null && recoverOptionsFromReasoning('', 3) === null,
+        `prose=${JSON.stringify(recoverOptionsFromReasoning(proseOnly, 3))}`);
+
+    // ② 传输层：思维链通道与 finish_reason 入结果与记录
+    const runlog = useRunlogStore();
+    const originalFetch = globalThis.fetch;
+    runlog.clear();
+    globalThis.fetch = (async () => sseResponseOf([
+        frameOf({ reasoning_content: '想想：' }),
+        frameOf({ reasoning_content: '答案是 {"options":[]}' }),
+        frameOf({ content: '' }, 'stop'),
+        'data: [DONE]\n\n',
+    ])) as unknown as typeof fetch;
+    try {
+        const r = await callGenerateEndpoint(
+            [{ role: 'user', content: 'hi' }],
+            { task: 'choice', identity: { kind: 'provider', url: 'https://api.example.com/v1', key: 'sk-t' }, model: 'm1', stream: true, outputContract: 'json_object', timeoutSec: TASK_PARAMS.choice.timeoutSec },
+        );
+        const rec = runlog.records[0];
+        check('传输层：流式思维链（delta.reasoning_content）累积随结果返回、finish_reason 入记录、正文空时 content 为空串',
+            r.content === '' && r.reasoning === '想想：答案是 {"options":[]}' && r.finishReason === 'stop'
+            && rec?.reasoningText === r.reasoning && rec?.finishReason === 'stop' && rec?.responseText === '',
+            `reasoning=${JSON.stringify(r.reasoning)} finish=${String(r.finishReason)} rec=${JSON.stringify({ r: rec?.reasoningText, f: rec?.finishReason })}`);
+    } finally {
+        globalThis.fetch = originalFetch;
+    }
+
+    // ③④⑤ 端到端（generateOptions 管线，stub 形态仿 runRunlogChecks 的 partial 用例）
+    const savedEndpoints = readApiDomain();
+    const savedProfilesJson = JSON.stringify(readTaskProfiles());
+    const endpoint = savedEndpoints[0] ?? createEndpoint('回收冒烟端点');
+    if (savedEndpoints.length === 0) writeApiDomain([endpoint]);
+    setChoiceProfile(endpoint.id, endpoint.models[0] ?? 'recovery-model');
+    const store = useChoiceStore();
+    try {
+        // ③ 正文空＋思维链有 JSON → 回收
+        runlog.clear();
+        let calls3 = 0;
+        globalThis.fetch = (async () => {
+            calls3++;
+            return sseResponseOf([
+                frameOf({ reasoning_content: '想好了，最终答案：' }),
+                frameOf({ reasoning_content: RECOVERY_VALID_JSON }),
+                frameOf({ content: '' }, 'stop'),
+                'data: [DONE]\n\n',
+            ]);
+        }) as unknown as typeof fetch;
+        store.$reset();
+        await generateOptions();
+        const stored3 = readFloorOptions(latestAssistantFloorIndex() ?? -1);
+        const rec3 = runlog.records[0];
+        check('端到端：正文空＋思维链有 JSON → 回收成功（不补发：fetch 恰 1 次）、3 条落档、记录 ok＋recovery=reasoning＋解析路径 json',
+            calls3 === 1 && store.phase === 'idle' && stored3?.options.length === 3
+            && rec3?.ok === true && rec3?.recovery === 'reasoning' && rec3?.parsePath === 'json' && rec3?.optionCount === 3,
+            `calls=${calls3} phase=${store.phase} stored=${stored3?.options.length ?? 0} rec=${JSON.stringify(rec3 && { ok: rec3.ok, rc: rec3.recovery, p: rec3.parsePath, n: rec3.optionCount })}`);
+
+        // ④ 正文空＋思维链无 JSON → 补发一次成功
+        runlog.clear();
+        let calls4 = 0;
+        globalThis.fetch = (async () => {
+            calls4++;
+            return calls4 === 1
+                ? sseResponseOf([frameOf({ reasoning_content: '候选：[推门] [离开]，还没定稿' }), frameOf({ content: '' }, 'stop'), 'data: [DONE]\n\n'])
+                : sseResponseOf([frameOf({ content: RECOVERY_VALID_JSON }), frameOf({ content: '' }, 'stop'), 'data: [DONE]\n\n']);
+        }) as unknown as typeof fetch;
+        store.$reset();
+        await generateOptions();
+        const stored4 = readFloorOptions(latestAssistantFloorIndex() ?? -1);
+        const [rec4a, rec4b] = runlog.records;
+        check('端到端：正文空＋思维链无可回收 JSON → 同配置补发一次（fetch 恰 2 次）成功；首发记录翻失败留痕「补发」、补发记录 recovery=resend',
+            calls4 === 2 && store.phase === 'idle' && stored4?.options.length === 3 && runlog.records.length === 2
+            && rec4a?.ok === false && (rec4a?.error ?? '').includes('补发') && rec4a?.recovery === undefined
+            && rec4b?.ok === true && rec4b?.recovery === 'resend' && rec4b?.optionCount === 3,
+            `calls=${calls4} phase=${store.phase} stored=${stored4?.options.length ?? 0} recs=${runlog.records.map(r => `${String(r.ok)}/${r.recovery ?? '-'}`).join('|')}`);
+
+        // ⑤ 两次都空 → 报错指名真因，两条都失败，恰补发一次
+        runlog.clear();
+        let calls5 = 0;
+        globalThis.fetch = (async () => {
+            calls5++;
+            return sseResponseOf([frameOf({ reasoning_content: '想了想，没写出 JSON' }), frameOf({ content: '' }, 'stop'), 'data: [DONE]\n\n']);
+        }) as unknown as typeof fetch;
+        store.$reset();
+        await generateOptions();
+        const [rec5a, rec5b] = runlog.records;
+        check('端到端：补发仍空 → 恰补发一次不循环（fetch 恰 2 次）、错误文案指名真因（思维链/补发/答案写进思维链）、两条记录都失败',
+            calls5 === 2 && store.phase === 'error' && (store.error ?? '').includes('思维链') && (store.error ?? '').includes('补发') && (store.error ?? '').includes('答案写进思维链')
+            && runlog.records.length === 2 && rec5a?.ok === false && rec5b?.ok === false && (rec5b?.error ?? '').includes('模型未返回任何内容'),
+            `calls=${calls5} phase=${store.phase} error=${(store.error ?? '').slice(0, 60)} recs=${runlog.records.map(r => `${String(r.ok)}/${(r.error ?? '').slice(0, 10)}`).join('|')}`);
+    } finally {
+        globalThis.fetch = originalFetch;
+        writeTaskProfiles(JSON.parse(savedProfilesJson) as TaskProfilesDomain);
+        if (savedEndpoints.length === 0) writeApiDomain([]);
+        store.$reset();
+    }
+}
+
 /**
  * 生成超时机判（统一超时原语在 choice 路径上的四个事实）：①装的是 300 秒
  * 那一档（不是别的数，也不是不装）；②到点按失败可见报出（错误态＋runlog），
@@ -1471,6 +1615,7 @@ export async function runChoiceSmoke(): Promise<void> {
     runTaskRouteChecks();
     await runDebugForceRawChecks();
     await runRunlogChecks();
+    await runReasoningRecoveryChecks();
     await runTimeoutChecks();
     console.info('=== choice 池抽取/asset 同步/注入/自动生成机判 ===');
     runPoolChecks();

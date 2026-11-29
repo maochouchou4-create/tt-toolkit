@@ -62,22 +62,28 @@ function formatDuration(ms: number): string {
 function detailText(r: RunRecord): string {
     // choice 记录 enrich 后带解析路径与条数（partial 附丢弃数）；persona/未 enrich 记录无此段
     if (r.task !== 'choice' || r.parsePath === undefined) return '—';
+    // 回收/补发标记随路径一并可见：这条结果不是一次成功的
+    const recovery = r.recovery === 'reasoning' ? '回收自思维链 · ' : r.recovery === 'resend' ? '补发成功 · ' : '';
     return r.dropped !== undefined
-        ? `${r.parsePath} · ${r.optionCount ?? '?'} 条（丢 ${r.dropped}）`
-        : `${r.parsePath} · ${r.optionCount ?? '?'} 条`;
+        ? `${recovery}${r.parsePath} · ${r.optionCount ?? '?'} 条（丢 ${r.dropped}）`
+        : `${recovery}${r.parsePath} · ${r.optionCount ?? '?'} 条`;
 }
 
 function recordText(r: RunRecord): string {
     return [
         `run#${r.id} ${r.at} ${r.task} ${r.ok ? 'ok' : 'fail'}`,
-        `端点 ${r.endpointUrl} 模型 ${r.model} 契约 ${r.contract} ${r.stream ? '流式' : '非流式'} 耗时 ${formatDuration(r.durationMs)}`,
+        `端点 ${r.endpointUrl} 模型 ${r.model} 契约 ${r.contract} ${r.stream ? '流式' : '非流式'} 耗时 ${formatDuration(r.durationMs)}${r.finishReason !== undefined ? ` finish ${r.finishReason ?? '—'}` : ''}`,
         r.error ? `错误 ${r.error}` : '',
+        r.recovery ? `来历 ${r.recovery === 'reasoning' ? '回收自思维链（正文空）' : '补发成功（首发正文空）'}` : '',
         `解析 ${r.parsePath ?? '—'} 条数 ${r.optionCount ?? '—'}${r.dropped !== undefined ? ` 丢弃 ${r.dropped}` : ''}`,
         r.optionTitles?.length ? `标题 ${r.optionTitles.join(' ｜ ')}` : '',
         '--- 请求 ---',
         r.requestText,
         '--- 响应 ---',
         r.responseText,
+        // 思维链单列（正文空而它非空＝上游「答案写进思维链」形态的现场证据）
+        r.reasoningText ? '--- 思维链 ---' : '',
+        r.reasoningText ?? '',
     ].filter(s => s !== '').join('\n');
 }
 

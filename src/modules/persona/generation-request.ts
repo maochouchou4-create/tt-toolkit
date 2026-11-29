@@ -14,7 +14,8 @@
  * 换成裸 abort 上抛。到点判定只能有一处，否则「是谁到点」永远答错。
  */
 
-import { callGenerateEndpoint, RequestTimeoutError, type GenerateMessage } from '@/modules/apis/client';
+import { callGenerateEndpoint, isBlankResponseContent, RequestTimeoutError, type GenerateMessage } from '@/modules/apis/client';
+import { useRunlogStore } from '@/modules/runlog/store';
 import { TASK_PARAMS } from '@/modules/apis/task-defaults';
 import { routeToRequestConfig, type TaskRoute } from '@/modules/apis/task-profiles';
 import { renderTraceCompact, type ModuleTrace } from '@/prompts';
@@ -87,6 +88,10 @@ export interface RequestOnceParams {
  * 转 RequestTimeoutError 再上抛），本层把这类错误原样透传；外部取消由本层
  * 降级成「已取消」轻提示。两者到点先后同时成立时按**到点优先**（与 choice
  * 同一口径）：用户在毫秒内先看到的若是「已取消」，而他没按过任何东西。
+ *
+ * 正文空＝同配置补发一次（上游思考模式偶发「答案写进思维链后直接停」，
+ * deepseek-ai/DeepSeek-V3 #1673；用户裁决保思考、宁多重试）。与 choice 的
+ * 差别：人设不回收思维链（长篇散文的草稿不是定稿），只补发。
  */
 export async function requestOnce(params: RequestOnceParams): Promise<string> {
     const { config, messages, trace, prefill, label } = params;
@@ -106,12 +111,15 @@ export async function requestOnce(params: RequestOnceParams): Promise<string> {
         : messages;
     const promptArrayNoPrefill: GenerateMessage[] = messages;
 
+    // 首发是否已翻成失败（补发前 markFailed 一次；补发段里不再重复翻）
+    let lastRunId: number | null = null;
     const doRequest = async (messages: GenerateMessage[]): Promise<string> => {
         const result = await callGenerateEndpoint(
             messages,
             routeToRequestConfig('persona', config.route),
             params.signal,
         );
+        lastRunId = result.runId;
         return result.content;
     };
 
@@ -163,6 +171,27 @@ export async function requestOnce(params: RequestOnceParams): Promise<string> {
         } else {
             classifyFailure(err);
         }
+    }
+
+    // 正文空＝上游思考模式已知形态（答案写进思维链后直接停，finish_reason
+    // 仍报 stop；deepseek-ai/DeepSeek-V3 #1673）：同配置补发一次（用户裁决：
+    // 保思考、宁多重试）。人设是长篇散文，不回收思维链——思维链里的草稿
+    // 不是定稿，回收错比多等一轮更糟。首发记录翻成失败留痕「已补发」；
+    // 补发仍空由调用方的空判据报出（策展/档案段 finalize、审稿段保留首轮）。
+    if (isBlankResponseContent(responseContent)) {
+        const runlog = useRunlogStore();
+        if (lastRunId !== null) runlog.markFailed(lastRunId, '正文为空（答案可能写进了思维链），已自动补发一次');
+        log.warn(`正文为空 (${label})，同配置补发一次`);
+        lastRunId = null;
+        // 补发期间的超时/取消/网络错误与首发同口径归类（classifyFailure 恒抛），不裸冒泡
+        const resent = await doRequest(promptArray).catch(classifyFailure);
+        // 补发仍空：这条也翻失败（空正文记成 ok 会让日志里两次「成功」却没结果）；
+        // 补发有正文：标 resend。后续处置归调用方（策展/档案段空判据、审稿保留首轮）
+        if (lastRunId !== null) {
+            if (isBlankResponseContent(resent)) runlog.markFailed(lastRunId, '正文为空（补发仍空）');
+            else runlog.enrich(lastRunId, { recovery: 'resend' });
+        }
+        responseContent = resent;
     }
 
     return responseContent;

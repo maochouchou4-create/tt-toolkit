@@ -15,6 +15,9 @@
  * 兜底路径：行首 [标题]/【标题】括号启发式——response_format 不被
  * 支持/被忽略/解析失败时的确定性回退；零标题命中时不再把整段散文
  * 合成为单条无标题选项（fail fast 可见优于静默降级）。
+ * 独立入口 recoverOptionsFromReasoning：正文空而思维链非空（上游把答案
+ * 写进思维链的形态）时从思维链回收末个 "options":[…] 字面量，走同一
+ * 解析链；回收不到交上层补发，不在本层放宽。
  * 纯函数：畸形输入的回退行为可确定性触发与断言（冒烟判据）。
  */
 
@@ -189,6 +192,57 @@ function scanObjectElementEnd(text: string, from: number): number {
         }
     }
     return -1;
+}
+
+/** 从 `[` 起扫出配对 `]` 下标；未闭合 -1（字符串感知，嵌套数组计入深度）。 */
+function scanArrayEnd(text: string, from: number): number {
+    const cursor: ScanCursor = { inString: false, escape: false };
+    let depth = 0;
+    for (let i = from; i < text.length; i++) {
+        const ch = text[i];
+        if (!stepCursor(cursor, ch)) continue;
+        if (ch === '[') depth++;
+        else if (ch === ']') {
+            depth--;
+            if (depth === 0) return i;
+        }
+    }
+    return -1;
+}
+
+/**
+ * 思维链回收：上游思考模式偶发「正文零字节、整段答案写进思维链、
+ * finish_reason 仍报 stop」（deepseek-ai/DeepSeek-V3 #1673，ds v4/flash 系
+ * 实测）。此时把思维链交回解析链——但不是整段喂 parseOptions：思维链里
+ * 常以文本提到 <options>/JSON 契约、还夹着被否掉的草稿，全文搜块标签会
+ * 误匹配（stripReasoning 注释同一教训）。做法：扫出全部字符串外
+ * `"options": [` 锚点，取各自配对的数组字面量，**自末向前**逐个交
+ * parseOptions（末个＝模型最终定稿，前面的多半是草稿或格式说明）。
+ * 只认 JSON 形态（json 路径）；整段思维链不走括号回退——思维链里的
+ * `[标题]` 多半是候选清单而非定稿，回收错的比补发一次更糟（回收是零
+ * 成本捷径，不是放宽标准的理由）。回收不到返回 null，交上层补发。
+ */
+export function recoverOptionsFromReasoning(reasoning: string, count: number): ParseReport | null {
+    const text = String(reasoning ?? '');
+    const KEY = '"options"';
+    const anchors: number[] = [];
+    const cursor: ScanCursor = { inString: false, escape: false };
+    for (let i = 0; i < text.length; i++) {
+        if (!stepCursor(cursor, text[i])) continue;
+        if (!text.startsWith(KEY, i)) continue;
+        let j = skipWs(text, i + KEY.length);
+        if (text[j] !== ':') continue;
+        j = skipWs(text, j + 1);
+        if (text[j] === '[') anchors.push(j);
+    }
+    for (let k = anchors.length - 1; k >= 0; k--) {
+        const start = anchors[k];
+        const end = scanArrayEnd(text, start);
+        if (end === -1) continue;
+        const report = parseOptions(text.slice(start, end + 1), count);
+        if (report.options.length > 0 && report.path === 'json') return report;
+    }
+    return null;
 }
 
 /**
