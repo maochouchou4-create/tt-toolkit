@@ -15,10 +15,8 @@
  * 选择重置为默认档（greetings 在场＝注入 #0；显式「不注入」仅本聊天内
  * 保留，不跨会话携带），宿主快照无条件重拉（读取廉价；会话身份指纹仅
  * 用于日志观测）。
- * 写回保护：syncedDescription 记上次成功同步到宿主的正文（内存态不落
- * 域——它是我方的比对基线，宿主侧那份真源在 persona_description）。只
- * 在成功写回时立基线：否则刷新快照会把外部改动洗成基线，确认闸此后
- * 永久失效。
+ * 覆盖写回：直写，不设确认闸（曾按「宿主正文偏离我方快照」弹 confirm，
+ * 用户裁决砍掉——AI 产物点错也无所谓，二次确认纯属浪费时间）。
  * 世界书：全量注入（无勾选/钉选面），参考分区只读展示绑定书单。
  */
 
@@ -26,7 +24,6 @@ import { defineStore } from 'pinia';
 import {
     getContextWorldBooks,
     getCharacterGreetingsList,
-    getPersonaDescription,
     getTavernContext,
     getUserDisplayName,
     showToast as toast,
@@ -173,13 +170,6 @@ export const usePersonaStore = defineStore('tt-persona', {
             processingLabel: '',
             /** 最近一次请求（重 roll 记忆）。 */
             lastRun: null as LastRunDescriptor | null,
-            /**
-             * 上次成功同步到宿主的正文（内存态不落域）：写回保护的比对基线。
-             * null＝还没成功写回过（此时覆盖不打扰——没有基线可比，说不上
-             * 「被修改过」）。只在成功写回时立基线：刷新宿主快照不立，否则
-             * 外部改动会被洗成基线、确认闸永久失效。
-             */
-            syncedDescription: null as string | null,
             /** 参考分区：当前会话绑定书单（只读展示，全量注入）与问候语。 */
             boundBooks: [] as string[],
             greetings: [] as Array<{ label: string; content: string }>,
@@ -360,38 +350,20 @@ export const usePersonaStore = defineStore('tt-persona', {
         // ---------------- 落库 ----------------
 
         /**
-         * 覆盖写回前的确认判据：宿主正文是否已偏离我方快照（true＝UI 层
-         * 须先问一次）。方法而非 getter——宿主 persona_description 不是响应式
-         * 源，写在 getter 里只会拿到首次求值时那份缓存。
+         * 覆盖当前人设（宿主 persona 写回通道）：直写，不问。成功/失败
+         * 反馈只有 toast。
          */
-        needsOverwriteConfirm(): boolean {
-            return this.syncedDescription !== null && getPersonaDescription() !== this.syncedDescription;
-        },
-
-        /** 覆盖当前人设（宿主 persona 写回通道）。 */
         async saveToPersona() {
             if (!this.resultText.trim()) {
                 toast(TEXT.TOAST_EMPTY_RESULT, 'warning');
                 return;
             }
-            const description = this.resultText;
             try {
-                await upsertPersona(getUserDisplayName(), description);
-                this.syncedDescription = description;
-                toast(TEXT.TOAST_SAVE_SUCCESS(getUserDisplayName()));
+                await upsertPersona(getUserDisplayName(), this.resultText);
+                toast(TEXT.TOAST_SAVE_SUCCESS(getUserDisplayName()), 'success');
             } catch (err) {
                 toast(TEXT.TOAST_SAVE_FAIL(err instanceof Error ? err.message : String(err)), 'error');
             }
         },
     },
 });
-
-/**
- * 覆盖人设的唯一入口：先过确认闸（宿主正文偏离我方快照时问一次），拒答即
- * 中止不写。confirm 由 UI 层注入——弹窗是 UI 的事，store 只出判据与动作。
- * 闸放模块层而不是 .vue 内联，是为了这条「拒答不写」在 node 冒烟里可执行。
- */
-export async function overwritePersonaGuarded(store: PersonaStore, confirmOverwrite: () => boolean): Promise<void> {
-    if (store.needsOverwriteConfirm() && !confirmOverwrite()) return;
-    await store.saveToPersona();
-}

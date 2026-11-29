@@ -41,6 +41,6 @@ export function initPersona(): void {
     installChatChangedListener();
 }
 
-export { usePersonaStore, overwritePersonaGuarded } from './store';
+export { usePersonaStore } from './store';
 export { TEXT } from './strings';
 export { dumpPersonaTask } from './generation';

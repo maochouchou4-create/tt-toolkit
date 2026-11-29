@@ -66,7 +66,7 @@
 </template>
 
 <script setup lang="ts">
-import { TEXT, overwritePersonaGuarded, usePersonaStore } from '@/modules/persona';
+import { TEXT, usePersonaStore } from '@/modules/persona';
 import { TTCard, TTField, TTStatus } from '@/shell/ui';
 
 const store = usePersonaStore();
@@ -77,12 +77,12 @@ function confirmClear(): void {
 }
 
 /**
- * 覆盖写回：宿主正文偏离我方上次同步的快照时先问一次。
- * 弹窗与文案归本层（仓内 confirm 先例），判据与快照比对在 store；拒答即
- * 中止，宿主不碰、结果框里的编辑现场原样留着。
+ * 覆盖写回：直写不问。曾按「宿主正文偏离我方快照」弹 confirm——用户裁决
+ * 砍掉：按钮小、点错也无所谓（AI 产物，不是手调的），二次确认纯属浪费
+ * 时间。成功/失败反馈只有 store 内的 toast。
  */
 function onOverwritePersona(): void {
-    void overwritePersonaGuarded(store, () => confirm(TEXT.CONFIRM_OVERWRITE_HOST));
+    void store.saveToPersona();
 }
 
 /** 生成按钮双态：空闲＝发起生成；进行中＝取消（长请求逃生，导航「生成」键同款）。 */

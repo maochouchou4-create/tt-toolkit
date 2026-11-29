@@ -49,7 +49,7 @@ import {
 import { runGeneration, stripYamlFence, collectWorldInfoContext, PersonaRunCancelled, type GenerationResult } from './generation';
 import { renderReviewBrief, REVIEW_BRIEF_NOT_RUN } from './review';
 import { TEXT } from './strings';
-import { overwritePersonaGuarded, usePersonaStore } from './store';
+import { usePersonaStore } from './store';
 import { createPersonaTab } from '@/shell/tabs';
 
 interface CapturedRequest {
@@ -2372,39 +2372,43 @@ async function runPersonaWriteBackChecks(): Promise<void> {
             && switchLog.length === 2 && rendersFor(switchLog, otherAvatarId) === 1,
             `setUserAvatar=${calls.setUserAvatar - setAvatarBefore} setPersonaDescription=${calls.setPersonaDescription - setDescBeforeSwitch} mirror=${String(stubs.power_user.persona_description)} log=${JSON.stringify(switchLog)}`);
 
-        // 写回保护：store 侧快照比对＋确认闸。「拒绝即中止」这条分支住在
-        // .vue 里没有冒烟执行面，闸因此落在模块层（UI 只注入 confirm）——
-        // 拒答时 upsertPersona 一次都不许发生，镜像与编辑现场原样留着。
-        const guardStore = usePersonaStore();
-        const resultBeforeGuard = guardStore.resultText;
-        guardStore.resultText = '冒烟描述·闸门基线';
-        seedPersona(stubs, 'user-default.png', '冒烟闸门人设');
-        let guardAsked = 0;
-        await overwritePersonaGuarded(guardStore, () => { guardAsked += 1; return true; });
-        check('写回保护：首次成功写回即立基线（宿主正文与快照同值，确认闸不打扰）',
-            guardAsked === 0
-            && guardStore.syncedDescription === '冒烟描述·闸门基线'
-            && guardStore.needsOverwriteConfirm() === false,
-            `asked=${guardAsked} snapshot=${String(guardStore.syncedDescription)} drift=${String(guardStore.needsOverwriteConfirm())}`);
-        // 宿主侧被改过（TT 里直接改／换了人设卡）→ 必须先问
-        stubs.power_user.persona_description = '宿主侧手改过的正文';
-        const setDescBeforeGuard = calls.setPersonaDescription;
-        const initBeforeGuard = calls.initPersona;
-        const setAvatarBeforeGuard = calls.setUserAvatar;
-        const mirrorBeforeGuard = stubs.power_user.persona_description;
-        guardAsked = 0;
-        await overwritePersonaGuarded(guardStore, () => { guardAsked += 1; return false; });
-        check('写回保护：宿主正文偏离快照且用户拒绝 → 问一次、零写通道调用、镜像与编辑现场原样',
-            guardAsked === 1
-            && calls.setPersonaDescription === setDescBeforeGuard
-            && calls.initPersona === initBeforeGuard
-            && calls.setUserAvatar === setAvatarBeforeGuard
-            && stubs.power_user.persona_description === mirrorBeforeGuard
-            && guardStore.resultText === '冒烟描述·闸门基线',
-            `asked=${guardAsked} setDesc=${calls.setPersonaDescription - setDescBeforeGuard} `
-            + `init=${calls.initPersona - initBeforeGuard} setAvatar=${calls.setUserAvatar - setAvatarBeforeGuard} `
-            + `mirror=${String(stubs.power_user.persona_description)}`);
-        guardStore.resultText = resultBeforeGuard;
+        // 覆盖直写：宿主正文与结果框不同，saveToPersona 也不问、直接写回。
+        // 此前这里是一道「宿主侧改过要先确认」的闸（快照比对＋confirm），
+        // 用户裁决砍掉——按钮小、点错无所谓，二次确认纯属浪费时间；成功
+        // 反馈只剩 toast。锁住：写通道恰一次、镜像同步、成功 toast 恰一条。
+        const writeStore = usePersonaStore();
+        const resultBeforeWrite = writeStore.resultText;
+        const successToasts: string[] = [];
+        const otherToasts: string[] = [];
+        const toastWindow = globalThis as unknown as { toastr?: Record<string, (message: string) => void> };
+        try {
+            seedPersona(stubs, 'user-default.png', '冒烟直写人设');
+            stubs.power_user.persona_description = '宿主侧手改过的正文';
+            writeStore.resultText = '冒烟描述·直写';
+            // 成功与失败都记（失败面若被触发，诊断串里要看得见原因）
+            toastWindow.toastr = {
+                success: message => { successToasts.push(message); },
+                error: message => { otherToasts.push(`error:${message}`); },
+                warning: message => { otherToasts.push(`warning:${message}`); },
+                info: message => { otherToasts.push(`info:${message}`); },
+            };
+            const setDescBeforeWrite = calls.setPersonaDescription;
+            const initBeforeWrite = calls.initPersona;
+            const setAvatarBeforeWrite = calls.setUserAvatar;
+            await writeStore.saveToPersona();
+            check('覆盖直写：宿主正文与结果框不同也不问、写通道恰一次、镜像同步、成功 toast 恰一条',
+                calls.setPersonaDescription - setDescBeforeWrite === 1
+                && calls.initPersona === initBeforeWrite
+                && calls.setUserAvatar === setAvatarBeforeWrite
+                && stubs.power_user.persona_description === '冒烟描述·直写'
+                && successToasts.length === 1
+                && successToasts[0] === TEXT.TOAST_SAVE_SUCCESS('冒烟直写人设'),
+                `setDesc=${calls.setPersonaDescription - setDescBeforeWrite} init=${calls.initPersona - initBeforeWrite} `
+                + `setAvatar=${calls.setUserAvatar - setAvatarBeforeWrite} mirror=${String(stubs.power_user.persona_description)} toasts=${JSON.stringify(successToasts)} other=${JSON.stringify(otherToasts)}`);
+        } finally {
+            delete toastWindow.toastr;
+            writeStore.resultText = resultBeforeWrite;
+        }
     } finally {
         globalThis.fetch = originalFetch;
         delete personas[uploadPath];
@@ -2418,7 +2422,7 @@ async function runPersonaWriteBackChecks(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// 11) 壳真钩子（人设 tab 描述符的 onActivate）＋写回确认文案逐字锁
+// 11) 壳真钩子（人设 tab 描述符的 onActivate）
 // ---------------------------------------------------------------------------
 
 /**
@@ -2449,11 +2453,6 @@ function runShellHookChecks(): void {
         stubs.setCharacters(backupChars);
         store.refreshHostData();
     }
-    // 写回确认文案逐字锁：用户靠这段话判断「覆盖」会丢什么（来源与后果都
-    // 在句子里），改字即改语义——逐字档改动同样要过这一条。
-    check('写回保护：覆盖确认文案逐字（点明两种来源与覆盖后果）',
-        TEXT.CONFIRM_OVERWRITE_HOST === '宿主侧的人设在生成后被修改过（可能你在 TT 里直接改过，或换了卡）。继续覆盖会丢失那些修改。仍要覆盖吗？',
-        TEXT.CONFIRM_OVERWRITE_HOST);
 }
 
 /** 冒烟入口（main.ts node 分支调用）。 */
@@ -2477,5 +2476,5 @@ export async function runPersonaSmoke(): Promise<void> {
         process.exitCode = 1;
         return;
     }
-    console.info('[persona-smoke] OK：全任务提示词引擎（Record 全键＋choice 17 模块红线/旧数组整键重建默认＋warn/两套 persona 默认/dump 按任务）、锚点目录与提示词的形状契约与跨源接线（策展清单行形·块名——叶名串；N 叶；/回退骨架行形/归属对两端落真实叶/条件叶成文位置·不占声明叶数·不进回退骨架/策展指令交代条件叶例外/definition 非空率 100%/机制挂载段在场/要求 6 归属处落真实键/归属优先级表整段＝catalog 渲染/叶边界段宏位/静态成文一叶一行·行首落真实块/排除半句跨叶互指落真实键/无「不装」半句的叶 0——提示词措辞面归 diff 评审不进机器锁）、yaml 纯函数（分块/围栏·起手词补回判据行形态化——目录现值首叶行正例与散言反例）＋档案叶级解析（叶层缩进取块内首叶·字段内联首叶/1 空格缩进叶不丢·单块与零叶档案按分类码报不可判定/宿主错误正文凑够两块形状闸放行·裸列表项与无主续行进无主行·未识别块与未识别叶分开计）＋确定性判据（列表承载叶与空值叶与契约占位排除/literal 必命中含靠标点表才成立的一对/反转版与语义改写零命中为预期/未识别块叶 0/归一两段分工机判·标点表逐条）、api 客户端形状（请求体两档/SSE 帧状态机/流内上游错误帧真实事故样本/error:null 反向守门/非流式错误帧）、端到端三段链（统一端点请求形状/curator→personaGen 引擎管线/流内错误帧去 prefill 重试＋轮内即学即用＋生成链不反写设置域/学习经组合根写穿设置域/已标记端点起手词摘除/重试仍失败不落标记＋错误 toast 在场/结果落地·策展回退可见——curator 拒答回退内置骨架·标记置位·三段照发）、审稿回合（任务头字面＝[任务：审稿并修订]/判据层零命中仍无条件发出三段且末段认得出审稿指令/指令并进 messages 并携带整份档案＋末条是 user 审稿指令且全请求零 assistant 模型轮（审稿轮不带起手词）/审稿轮 400 不触发去起手词重试·三段共 3 次请求·落降级态并保留首轮档案/整份修订落档·改后档案逐字＝只换真变叶的那一份·简报按块·叶点名真变叶/皮毛漂移还原·未涉重叶的归一同值变体不落档/多行列表叶修订·模型行区间整段移植＋缩进按两侧行首空白差值平移/响应为空降级·结果框仍是首轮内容·不弹错误/store 路径结果框是审稿后的那一份·修订后档案逐字在框内/审稿轮收尾抛错（非 400 族）只降级不外抛·真因带栈进运行日志/骨架漂移拒·模型删叶整轮回滚/零变化拒绝·说了要修订却零改动即回滚/新增完全同值组拒·修订撞出同值新组即回滚/空值改写拒绝·整档抄写漏值不得清空原档/无围栏整档回执落档·宽松剥围栏后仍走骨架与逐叶合并守卫/四态文案逐字·失败原因白名单恰三项·空结果框显未运行态）、目录漂移告警（warn 打在审稿轮收尾·载荷只有计数与符号名不带档案内文·机制挂载块的叶不进计数·零漂移时一条不打）、persona 组装（curator 管线/persona_gen 管线占位符全填、档案段正文零跨段引用「原则 N·要求 N·策展段」、正文「块名·叶名」全落真实键、叶边界段随本次 schema 收敛且行集＝字面量三行、整段逐字节＝收敛成文、模块开关闭环）、全量注入空桶、store 互斥与显式保存点、CHAT_CHANGED 会话感知（lastRun 清空＋开场白重置默认档）、人设写回渲染通道（建档 initPersona 恰一次＋personas/描述符双写落地/两分支各刷一次列表/覆盖选中人设刷描述框＋镜像同步/覆盖非选中人设走 setUserAvatar 静默切换且不碰描述框与镜像）、切聊天取消 in-flight 生成（互斥即刻复位＋结果不误写＋lastRun 清空/取消在运行日志落一条 persona 失败记录且无双记/切聊天落在世界书收集窗口内亦不写回旧会话 lastRun·请求不发出）、壳真钩子（人设 tab 描述符注册 onActivate 且只刷宿主派生快照·编辑现场不动）、写回保护（首次成功写回立基线故同值不打扰/宿主侧修改后需确认）');
+    console.info('[persona-smoke] OK：全任务提示词引擎（Record 全键＋choice 17 模块红线/旧数组整键重建默认＋warn/两套 persona 默认/dump 按任务）、锚点目录与提示词的形状契约与跨源接线（策展清单行形·块名——叶名串；N 叶；/回退骨架行形/归属对两端落真实叶/条件叶成文位置·不占声明叶数·不进回退骨架/策展指令交代条件叶例外/definition 非空率 100%/机制挂载段在场/要求 6 归属处落真实键/归属优先级表整段＝catalog 渲染/叶边界段宏位/静态成文一叶一行·行首落真实块/排除半句跨叶互指落真实键/无「不装」半句的叶 0——提示词措辞面归 diff 评审不进机器锁）、yaml 纯函数（分块/围栏·起手词补回判据行形态化——目录现值首叶行正例与散言反例）＋档案叶级解析（叶层缩进取块内首叶·字段内联首叶/1 空格缩进叶不丢·单块与零叶档案按分类码报不可判定/宿主错误正文凑够两块形状闸放行·裸列表项与无主续行进无主行·未识别块与未识别叶分开计）＋确定性判据（列表承载叶与空值叶与契约占位排除/literal 必命中含靠标点表才成立的一对/反转版与语义改写零命中为预期/未识别块叶 0/归一两段分工机判·标点表逐条）、api 客户端形状（请求体两档/SSE 帧状态机/流内上游错误帧真实事故样本/error:null 反向守门/非流式错误帧）、端到端三段链（统一端点请求形状/curator→personaGen 引擎管线/流内错误帧去 prefill 重试＋轮内即学即用＋生成链不反写设置域/学习经组合根写穿设置域/已标记端点起手词摘除/重试仍失败不落标记＋错误 toast 在场/结果落地·策展回退可见——curator 拒答回退内置骨架·标记置位·三段照发）、审稿回合（任务头字面＝[任务：审稿并修订]/判据层零命中仍无条件发出三段且末段认得出审稿指令/指令并进 messages 并携带整份档案＋末条是 user 审稿指令且全请求零 assistant 模型轮（审稿轮不带起手词）/审稿轮 400 不触发去起手词重试·三段共 3 次请求·落降级态并保留首轮档案/整份修订落档·改后档案逐字＝只换真变叶的那一份·简报按块·叶点名真变叶/皮毛漂移还原·未涉重叶的归一同值变体不落档/多行列表叶修订·模型行区间整段移植＋缩进按两侧行首空白差值平移/响应为空降级·结果框仍是首轮内容·不弹错误/store 路径结果框是审稿后的那一份·修订后档案逐字在框内/审稿轮收尾抛错（非 400 族）只降级不外抛·真因带栈进运行日志/骨架漂移拒·模型删叶整轮回滚/零变化拒绝·说了要修订却零改动即回滚/新增完全同值组拒·修订撞出同值新组即回滚/空值改写拒绝·整档抄写漏值不得清空原档/无围栏整档回执落档·宽松剥围栏后仍走骨架与逐叶合并守卫/四态文案逐字·失败原因白名单恰三项·空结果框显未运行态）、目录漂移告警（warn 打在审稿轮收尾·载荷只有计数与符号名不带档案内文·机制挂载块的叶不进计数·零漂移时一条不打）、persona 组装（curator 管线/persona_gen 管线占位符全填、档案段正文零跨段引用「原则 N·要求 N·策展段」、正文「块名·叶名」全落真实键、叶边界段随本次 schema 收敛且行集＝字面量三行、整段逐字节＝收敛成文、模块开关闭环）、全量注入空桶、store 互斥与显式保存点、CHAT_CHANGED 会话感知（lastRun 清空＋开场白重置默认档）、人设写回渲染通道（建档 initPersona 恰一次＋personas/描述符双写落地/两分支各刷一次列表/覆盖选中人设刷描述框＋镜像同步/覆盖非选中人设走 setUserAvatar 静默切换且不碰描述框与镜像）、切聊天取消 in-flight 生成（互斥即刻复位＋结果不误写＋lastRun 清空/取消在运行日志落一条 persona 失败记录且无双记/切聊天落在世界书收集窗口内亦不写回旧会话 lastRun·请求不发出）、壳真钩子（人设 tab 描述符注册 onActivate 且只刷宿主派生快照·编辑现场不动）、覆盖直写（宿主正文与结果框不同也不问·写通道恰一次·成功 toast 恰一条）');
 }
