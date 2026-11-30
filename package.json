@@ -3,11 +3,6 @@
     "version": "3.4.1",
     "private": true,
     "type": "module",
-    "pnpm": {
-        "onlyBuiltDependencies": [
-            "esbuild"
-        ]
-    },
     "scripts": {
         "e2e": "playwright test",
         "build": "vite build",
