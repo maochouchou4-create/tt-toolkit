@@ -35,16 +35,14 @@
         rows="12"
       />
 
-      <!-- 简报行（常驻；文案在 strings.ts 的 TEXT）。文案只读 store 派生，
-           不进结果框：结果框经 upsertPersona 进宿主 persona_description、
-           经 inject_persona 进此后每一轮对话，一行 UI 文案混进去就是每轮
-           提示词里都漂着它。常驻渲染（不 v-if），卡片高度不随结果有无
-           跳变；策展回退简报是同行内的条件 span（回退时才出现，行结构
-           不变）。字号/弱化/警示色走 TTStatus 原语，本 tab 只管它作为
-           一行的位置。 -->
-      <div class="tt-persona-brief">
-        <TTStatus tone="muted">{{ store.reviewBriefText }}</TTStatus>
-        <TTStatus v-if="store.schemaFallback" tone="warn">{{ TEXT.SCHEMA_FALLBACK_BRIEF }}</TTStatus>
+      <!-- 简报行（文案在 strings.ts 的 TEXT）。文案不进结果框：结果框经
+           upsertPersona 进宿主 persona_description、经 inject_persona 进
+           此后每一轮对话，一行 UI 文案混进去就是每轮提示词里都漂着它。
+           行内只有策展回退这一条罕见诊断（v-if＝回退才出现）——审稿简报
+           退役后没有常驻内容可留，为「高度不跳变」养一条空行＝补偿零件。
+           字号/弱化/警示色走 TTStatus 原语，本 tab 只管它作为一行的位置。 -->
+      <div v-if="store.schemaFallback" class="tt-persona-brief">
+        <TTStatus tone="warn">{{ TEXT.SCHEMA_FALLBACK_BRIEF }}</TTStatus>
       </div>
     </TTCard>
 

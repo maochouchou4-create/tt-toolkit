@@ -21,34 +21,9 @@ export const TEXT = {
     TOAST_EMPTY_RESULT: '内容为空',
 
     /**
-     * 策展回退简报（与 REVIEW_BRIEF 同行展示，warn 色）：策展段空/不可解析
-     * 回退内置骨架时的一条——用户须分得清「本次档案不是按模型定制模板生成」
-     * 与「政策没生效」（打包版无 devtools，log 里的回退痕迹看不见）。
+     * 策展回退简报（结果框下的简报行，warn 色）：策展段空/不可解析回退内置
+     * 骨架时的一条——用户须分得清「本次档案不是按模型定制模板生成」与
+     * 「政策没生效」（打包版无 devtools，log 里的回退痕迹看不见）。
      */
     SCHEMA_FALLBACK_BRIEF: '策展模板不可用，本次按内置骨架生成',
-
-    /**
-     * 审稿简报四态：与 persona 其余文案同住一处（同一个 tab 的文案分两家，
-     * 改文案的人必然只翻到其中一家）。
-     *
-     * 它渲染在结果框正下方的一行里，**不并进结果框**：结果框经 upsertPersona
-     * 进宿主 persona_description、经 inject_persona 进此后每一轮对话，一行 UI
-     * 文案混进去就是每轮提示词里都漂着它。
-     *
-     * `FAILURE_REASON` 与四态同组：它是 FAILED 那句里的原因槽，值域恰三项
-     * （模型原始报错进不来），逻辑层的失败原因类型直接从它派生——类型即白名单。
-     */
-    REVIEW_BRIEF: {
-        /** 已修订：count＝归一后真变叶数（未涉重叶不进），键按档案扫描顺序列出（块·叶）。 */
-        REWRITTEN: (count: number, keys: string) => `模型审稿：修订 ${count} 处 —— ${keys}`,
-        NONE: '模型审稿：无可挑剔',
-        FAILED: (reason: string) => `模型审稿：没能跑完，已保留上一版结果 —— ${reason}`,
-        /** 未进审稿（结果框为空／还没生成过）——与「跑了没挑出毛病」必须分得开。 */
-        NOT_RUN: '模型审稿：未运行',
-        FAILURE_REASON: {
-            EMPTY: '响应为空',
-            UNUSABLE: '解析不了审稿结果',
-            REQUEST: '请求失败',
-        },
-    },
 } as const;

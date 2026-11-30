@@ -17,9 +17,8 @@ export type PromptRole = 'system' | 'user' | 'assistant';
  * schema 填充人设）。任务集形态 Record<TaskKey, PromptConfig>
  * （DEFAULT_PROMPT_CONFIGS，代码常量，无存储面）。
  *
- * 键数与「一次生成发几轮」不是一回事：人设链现在发三轮，第三轮（审稿修订）
- * 刻意不占任务键——它的指令与返回格式是一份契约，可编辑＝可静默降级
- * （见 src/prompts/review.ts）。
+ * 键数与「一次生成发几轮」不是一回事：人设链发两轮（策展 schema → 按 schema
+ * 填充），两轮各占一个任务键。
  */
 export type TaskKey = 'choice' | 'persona_curator' | 'persona_gen';
 

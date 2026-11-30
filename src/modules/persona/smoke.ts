@@ -18,16 +18,15 @@ import { event_types, extension_settings, getCurrentCharacter, getTavernContext,
 import { toolkitGlobalPort } from '@/global-port';
 import { readPersonaDomain, writePersonaDomain } from './storage';
 import { DEFAULT_TEMPLATES } from './prompts';
-import { isSchemaSkeleton, parseYamlToBlocks, checkProfileShape, scanProfileLeaves } from './yaml';
-import { analyzeCatalogDrift, isJudgeableLeaf, isSameLeafValue, literalDuplicateSignatures, normalizeLeafValue } from './redundancy';
-import { PROFILE_PLACEHOLDER_VALUES } from '@/prompts/defaults';
+import { isSchemaSkeleton, parseYamlToBlocks, scanProfileLeaves } from './yaml';
+import { analyzeCatalogDrift } from './redundancy';
 import { normalizeApiBase, normalizeApiUrl, buildGenerateBody, callGenerateEndpoint } from '@/modules/apis/client';
 import { useRunlogStore } from '@/modules/runlog/store';
 import { readApiDomain, setProviderNoPrefill, writeApiDomain, writeJailbreakPreset } from '@/modules/apis/storage';
 import { writeTaskProfiles, type TaskProfilesDomain } from '@/modules/apis/task-profiles';
 import { TASK_PARAMS } from '@/modules/apis/task-defaults';
 import { TASK_IDS } from '@/tasks';
-import { DEFAULT_PROMPT_CONFIGS, assembleMessages, PERSONA_REVIEW_TASK_HEAD, PERSONA_CURATOR_TASK_HEAD, PERSONA_GEN_TASK_HEAD, type PersonaAssemblySources } from '@/prompts';
+import { DEFAULT_PROMPT_CONFIGS, assembleMessages, PERSONA_CURATOR_TASK_HEAD, PERSONA_GEN_TASK_HEAD, type PersonaAssemblySources } from '@/prompts';
 import {
     CATALOG_DEFINITIONS_CLOSE_TAG,
     CATALOG_DEFINITIONS_OPEN_TAG,
@@ -47,7 +46,6 @@ import {
     type CatalogBlock,
 } from '@/modules/persona/catalog';
 import { runGeneration, stripYamlFence, collectWorldInfoContext, PersonaRunCancelled, type GenerationResult } from './generation';
-import { renderReviewBrief, REVIEW_BRIEF_NOT_RUN } from './review';
 import { TEXT } from './strings';
 import { usePersonaStore } from './store';
 import { createPersonaTab } from '@/shell/tabs';
@@ -63,11 +61,10 @@ interface CapturedRequest {
 /**
  * 段识别：按实发 body 末条 user 消息的首行分派。
  *
- * 为什么从消息内容认段、不数「这是第几次调用」：生成链第三段（审稿）一进来，
- * 「第 N 次调用回第 M 段内容」这种派发在任何一段增删时都会整体错位，而错位不
- * 报错——档案段的 YAML 会被当审稿回执解析，降级提示一路绿灯（冒烟本身测不
- * 出）。按内容认段，加段减段都不必动桩；顺带把「审稿指令有没有真进 messages」
- * 变成桩的可观测前提：认不出审稿段，说明那一轮的指令没在场。
+ * 为什么从消息内容认段、不数「这是第几次调用」：「第 N 次调用回第 M 段内容」
+ * 这种派发在任何一段增删时都会整体错位，而错位不报错——按内容认段，加段减段
+ * 都不必动桩。判据是「首行以该段的任务头**开头**」而非整行相等：策展段与档案
+ * 段的任务头独占一行。
  *
  * 判据是「首行以该段的任务头**开头**」而非整行相等：审稿指令的任务头与它的
  * 第一句写在同一行，策展段与档案段的任务头则独占一行。
@@ -75,27 +72,25 @@ interface CapturedRequest {
  * 三个任务头都从 prompts 侧 import（三段各据自己的那份真相源）：这里再抄一份
  * 字面量，改了模板就会留下一处与被测行为无关的假红。
  */
-function stageOfRequest(body: CapturedRequest['body'] | undefined): 'curator' | 'personaGen' | 'personaReview' | 'unknown' {
+function stageOfRequest(body: CapturedRequest['body'] | undefined): 'curator' | 'personaGen' | 'unknown' {
     const messages = body?.messages ?? [];
     const lastUser = [...messages].reverse().find(message => message.role === 'user');
     const head = (lastUser?.content ?? '').split('\n')[0];
     if (head.startsWith(PERSONA_CURATOR_TASK_HEAD)) return 'curator';
-    if (head.startsWith(PERSONA_REVIEW_TASK_HEAD)) return 'personaReview';
     if (head.startsWith(PERSONA_GEN_TASK_HEAD)) return 'personaGen';
     return 'unknown';
 }
 
 /**
- * 该段请求是否带着起手词（请求末条是 assistant 轮）。两轮带：策展段与档案段；
- * 审稿轮不带（输出两态：无可挑剔只回「无需修改」四字，有修订才回整份档案——YAML
- * 起手词会把模型钉在续写态上，压掉「无需修改」那一态）。
+ * 该段请求是否带着起手词（请求末条是 assistant 轮）。生成链两轮都带：策展段
+ * 与档案段。
  */
 function endsWithPrefill(body: CapturedRequest['body'] | undefined): boolean {
     const messages = body?.messages ?? [];
     return messages[messages.length - 1]?.role === 'assistant';
 }
 
-/** SSE 单帧响应（流式恒开——TASK_PARAMS：content 走 delta 帧）；抽到模块级给审稿探针段复用。 */
+/** SSE 单帧响应（流式恒开——TASK_PARAMS：content 走 delta 帧）；抽到模块级给各探针段复用。 */
 function sseResponse(content: string): Response {
     return {
         ok: true,
@@ -547,7 +542,7 @@ function runPureFunctionChecks(): void {
 }
 
 // ---------------------------------------------------------------------------
-// 4b) 档案叶级解析加固六处 ＋ 确定性重复判据探针
+// 4b) 档案叶级解析加固 ＋ 目录对照判据探针
 // ---------------------------------------------------------------------------
 
 /**
@@ -573,24 +568,6 @@ const FIXTURE_CATALOG: ReadonlyArray<CatalogBlock> = FIXTURE_CATALOG_SPEC.map(([
 }));
 
 /**
- * 形态夹具一（加固①）：三处空值叶 ＋ 一个列表承载叶。两者取到的都是空串，
- * 不先排除就是 4 叶两两互判「完全同值」＝6 对命中，且这 6 对会点着自动改写
- * ——对着留白的档案批量覆写。
- */
-const EMPTY_AND_LIST_LEAF_YAML = [
-    '基本信息:',
-    '  年龄:',
-    '  性别:',
-    '  身份:',
-    '喜恶:',
-    '  喜欢:',
-    '    - 旧版平装书',
-    '    - 手冲咖啡',
-    '兴趣嗜好:',
-    '  爱好:',
-].join('\n');
-
-/**
  * 形态夹具二（加固②）：档案段 prefill 起首是「基本信息:」，模型从冒号之后接写，
  * 首叶因此落在**块首行**上而不是缩进行上——只认缩进的读法把它整条丢掉。
  */
@@ -610,9 +587,6 @@ const ONE_SPACE_INDENT_YAML = [
     ' 整体印象: 瘦高，肩线绷得很直',
 ].join('\n');
 
-/** 形态夹具四（加固④）：单块档案——会踩「单顶层键整块去缩进」的修复分支。 */
-const SINGLE_BLOCK_YAML = ['基本信息:', '  年龄: 三十四', '  性别: 男'].join('\n');
-
 /** 形态夹具五（加固⑤）：机制挂载块按该世界的原生词汇命名，键名带空格与连字符。 */
 const MECHANISM_NAMED_YAML = [
     '基本信息:',
@@ -622,20 +596,11 @@ const MECHANISM_NAMED_YAML = [
     '  冷却-判定: 连续命中三次才生效',
 ].join('\n');
 
-/** 形态夹具六（加固⑥）：宿主错误正文——顶格散文与整行键，档案段此前从不跑形状校验。 */
-const HOST_ERROR_ENVELOPE_YAML = [
-    '[API 错误]',
-    '连接目标服务失败：当前网络、VPN、代理或接口地址可能暂时不可用。',
-    '',
-    '请求地址: https://api.example.com/v1/chat/completions',
-].join('\n');
-
 /**
- * 形态夹具七：宿主错误正文的另一种形态——**凑够两个顶层块**就能混过
- * 形状闸的「块数 ≥2 且有叶」这一关（下面那行 `请求超时: 请重试` 正是它凑出来的
- * 那一叶）。目录是「什么算档案叶」的唯一权威，而这两块整块都在目录外：
- * 目录对照体检的漂移叶口径只收「目录内块写出的目录外叶」，故这份夹具落在
- * 它的口径之外——即该形态当前无下游守卫（有意取舍，见形状闸旁的注）。
+ * 形态夹具七：宿主错误正文的另一种形态——**凑够两个顶层块**（下面那行
+ * `请求超时: 请重试` 正是它凑出来的那一叶）。目录是「什么算档案叶」的唯一权威，
+ * 而这两块整块都在目录外：目录对照体检的漂移叶口径只收「目录内块写出的
+ * 目录外叶」，故这份夹具恒不触发（口径边界由对应断言反向钉住）。
  */
 const HOST_ERROR_MULTI_BLOCK_YAML = [
     '连接失败:',
@@ -647,8 +612,7 @@ const HOST_ERROR_MULTI_BLOCK_YAML = [
 /**
  * 形态夹具八（叶层缩进基准）：同一块里叶缩进一深一浅，末叶还带一个更深的子键。
  * 基准取「块内首叶」而不取「上一个叶」——后者会把末叶（4 空格）吞进中叶（2 空格）
- * 的值里：既不进叶也不进未识别，静默全绿。第二块只为了让形状闸放行（顶层块 <2
- * 即 SINGLE_BLOCK），不参与本断言。
+ * 的位置：既不进叶键也不进未识别，静默全绿。第二块不参与本断言。
  */
 const MIXED_INDENT_YAML = [
     '基本信息:',
@@ -658,20 +622,6 @@ const MIXED_INDENT_YAML = [
     '      来源: 街坊介绍',
     '外貌:',
     '  整体印象: 瘦高，肩线绷得很直',
-].join('\n');
-
-/**
- * 形态夹具九（裁决③）：生成契约点名的偷懒占位。两叶都写「待定」——不排除占位
- * 值的话它们就是一对「完全同值」，而它们承载的事实是「作者没写」而不是
- * 「同一件事写了两遍」。
- */
-const PLACEHOLDER_VALUES_YAML = [
-    '基本信息:',
-    '  年龄: 三十四',
-    '  身份: 待定',
-    '恐惧软肋:',
-    '  最深恐惧: 待定',
-    '  软肋人或物: N/A',
 ].join('\n');
 
 /**
@@ -704,39 +654,13 @@ const KEYSET_CATALOG: ReadonlyArray<CatalogBlock> = [
 ];
 
 /**
- * LITERAL_SAMPLE（人工构造）：两叶归一后完全同值。别名与名号那叶句尾是全角
- * 逗号、专属称谓那叶是半角逗号——原串不等，成不成立全看 PUNCTUATION_FOLD 有
- * 没有落到代码里，只比原串的话这对就不会被报出来。叶对取归属表第 2 对的两端
- * （通用叫法 × 专属叫法）：同一句话两端各写一遍，正是归属表要拦的那种换皮。
- */
-const LITERAL_SAMPLE = [
-    '基本信息:',
-    '  年龄: 三十四',
-    '  别名与名号: 街面上都叫他「阿槐」，',
-    '既有关系:',
-    '  专属称谓: 街面上都叫他「阿槐」,',
-    '  相处基调: 泊位上的老默契，不用开口对眼神',
-].join('\n');
-
-/** LITERAL_SAMPLE 的反转版：两叶是近义改写而非同值，必须零命中（本层不判语义）。 */
-const LITERAL_REVERSED_SAMPLE = [
-    '基本信息:',
-    '  年龄: 三十四',
-    '  别名与名号: 街面上都叫他「阿槐」',
-    '既有关系:',
-    '  专属称谓: 码头上都喊他阿槐',
-    '  相处基调: 泊位上的老默契，不用开口对眼神',
-].join('\n');
-
-/**
  * REDUNDANCY_SAMPLE（脱敏用户样本，块叶形态按锚点目录对齐；素材与提示词里
  * 那三组反例同源：替妹妹瞒着家里许人的事。假名「阿槐」是合成值，样本内无真实
  * 姓名）。
  *
  * 覆盖面：归属对第 1 对（底线雷区·绝不做的事 × 行为禁区）、第 2 对（既有关系·
  * 专属称谓 × 基本信息·别名与名号）、第 3 对（外貌·整体印象 × 辨识标记）两端
- * 都在场；第 4 对（目标动机）只有 深层需要 一端——外部义务 不在样本，该对在
- * 本样本上不构成任何 literal 断言。
+ * 都在场；第 4 对（目标动机）只有 深层需要 一端——外部义务 不在样本。
  */
 const REDUNDANCY_SAMPLE = [
     '基本信息:',
@@ -775,66 +699,31 @@ function runRedundancyChecks(): void {
     // 既不进叶也不进未识别，静默全绿。
     const mixedScan = scanProfileLeaves(MIXED_INDENT_YAML);
     check('yaml 叶级：块内叶层缩进以块内首叶为基准（混合缩进·末叶不被并进中叶）',
-        jsonEq(mixedScan.leaves.map(row => [row.block, row.leaf, row.value]),
-            [['基本信息', '年龄', '三十四'], ['基本信息', '性别', '男'],
-                ['基本信息', '身份', '夜校代课老师\n来源: 街坊介绍'], ['外貌', '整体印象', '瘦高，肩线绷得很直']])
-        && jsonEq(mixedScan.leafKeys,
+        jsonEq(mixedScan.leafKeys,
             ['基本信息·年龄', '基本信息·性别', '基本信息·身份', '外貌·整体印象']),
-        `叶=${JSON.stringify(mixedScan.leaves.map(row => [row.block, row.leaf, row.value]))}`);
-
-    // 加固①：列表承载叶与空值叶先排除。不排除时这四叶（年龄/性别/身份/爱好）
-    // 取到的都是空串，两两互判即 6 对「完全同值」——期望值里的 form 序列同时
-    // 证明这些空叶确实在场上、确实被判成了空值而不是没解析出来。
-    const emptyScan = scanProfileLeaves(EMPTY_AND_LIST_LEAF_YAML);
-    const emptyLeafForms = emptyScan.leaves.map(row => `${row.block}·${row.leaf}:${row.form}`);
-    const emptyGroups = literalDuplicateSignatures(EMPTY_AND_LIST_LEAF_YAML);
-    check('yaml 叶级＋判据：列表承载叶与空值叶先排除（加固①·不排除即 6 对假命中）',
-        jsonEq(emptyLeafForms,
-            ['基本信息·年龄:scalar', '基本信息·性别:scalar', '基本信息·身份:scalar', '喜恶·喜欢:list', '兴趣嗜好·爱好:scalar'])
-        && emptyGroups.length === 0,
-        `叶=${JSON.stringify(emptyLeafForms)} 同值组=${JSON.stringify(emptyGroups)}`);
-
-    // 裁决③的占位那一类：两叶都写「待定」必须零对。占位词表取自
-    // PROFILE_PLACEHOLDER_VALUES（由生成契约同一份词插值成文），判据层不另抄。
-    const placeholderScan = scanProfileLeaves(PLACEHOLDER_VALUES_YAML);
-    const placeholderRows = placeholderScan.leaves.filter(row => normalizeLeafValue(row.value) === '待定');
-    const placeholderGroups = literalDuplicateSignatures(PLACEHOLDER_VALUES_YAML);
-    check('判据：契约点名的偷懒占位不算「完全同值」（裁决③·两叶都写待定仍零对）',
-        placeholderRows.length === 2 && placeholderRows.every(row => !isJudgeableLeaf(row))
-        && PROFILE_PLACEHOLDER_VALUES.includes('待定') && PROFILE_PLACEHOLDER_VALUES.includes('N/A')
-        && placeholderGroups.length === 0,
-        `待定叶=${placeholderRows.length} 同值组=${JSON.stringify(placeholderGroups)}`);
+        `叶键=${JSON.stringify(mixedScan.leafKeys)}`);
 
     // 加固②：块首行内联的首叶。只认缩进的读法在这份夹具上只能解析出 2 叶，
     // 期望值写的是 3 叶——差的那一叶就是首叶。
     const inlineScan = scanProfileLeaves(INLINE_FIRST_LEAF_YAML);
     check('yaml 叶级：块首行内联的首叶不被丢（加固②·只认缩进则首叶消失）',
-        jsonEq(inlineScan.leaves.map(row => [row.block, row.leaf, row.value]),
-            [['基本信息', '年龄', '三十四'], ['基本信息', '性别', '男'], ['外貌', '整体印象', '瘦高，肩线绷得很直']]),
-        `叶=${JSON.stringify(inlineScan.leaves.map(row => `${row.block}·${row.leaf}`))}`);
+        jsonEq(inlineScan.leafKeys,
+            ['基本信息·年龄', '基本信息·性别', '外貌·整体印象']),
+        `叶键=${JSON.stringify(inlineScan.leafKeys)}`);
 
     // 加固③：1 空格缩进的叶仍算叶。
     const oneSpaceScan = scanProfileLeaves(ONE_SPACE_INDENT_YAML);
     const oneSpaceBlocks = parseYamlToBlocks(ONE_SPACE_INDENT_YAML);
     check('yaml 叶级：1 空格缩进的叶仍算叶（加固③·反向用例见下一条）',
-        jsonEq(oneSpaceScan.blocks, ['基本信息', '外貌'])
-        && jsonEq(oneSpaceScan.leaves.map(row => [row.block, row.leaf]),
-            [['基本信息', '年龄'], ['基本信息', '性别'], ['外貌', '整体印象']]),
-        `块=${JSON.stringify(oneSpaceScan.blocks)} 叶=${JSON.stringify(oneSpaceScan.leaves.map(row => `${row.block}·${row.leaf}`))}`);
+        jsonEq(oneSpaceScan.blockKeys, ['基本信息', '外貌'])
+        && jsonEq(oneSpaceScan.leafKeys,
+            ['基本信息·年龄', '基本信息·性别', '外貌·整体印象']),
+        `块=${JSON.stringify(oneSpaceScan.blockKeys)} 叶键=${JSON.stringify(oneSpaceScan.leafKeys)}`);
     // 加固③的反向用例：同一份文本走切块口径（缩进 ≤1 算块界），两个块的值都成
     // 了空串——叶被读成顶层块、整块零叶，而零叶的报告与「确实没重复」不可区分。
     check('yaml 叶级：加固③反向用例（切块口径下 1 空格叶被当顶层块·两块零叶）',
         oneSpaceBlocks.get('基本信息') === '' && oneSpaceBlocks.get('外貌') === '',
         `keys=${[...oneSpaceBlocks.keys()].join('/')}`);
-
-    // 加固④：顶层块 <2 报 SINGLE_BLOCK，形状闸拒判这份文本。反向用例同在：
-    // 这份文本会踩单顶层键的整块去缩进分支，顶层键被丢掉。
-    const singleShape = checkProfileShape(SINGLE_BLOCK_YAML);
-    check('yaml 形状：单块档案报 SINGLE_BLOCK 且拒判（加固④）',
-        !singleShape.ok && singleShape.code === 'SINGLE_BLOCK'
-        && singleShape.topLevelBlocks === 1 && singleShape.leafCount === 2
-        && ![...parseYamlToBlocks(SINGLE_BLOCK_YAML).keys()].includes('基本信息'),
-        `shape=${JSON.stringify(singleShape)}`);
 
     // 加固⑤：机制挂载块的原生叫法不再整行被当块内容丢掉。两个未识别计数分开取：
     // 「整块在目录外」（机制挂载块，永远不必补叶）与「目录里这块有、模型多写了
@@ -842,12 +731,12 @@ function runRedundancyChecks(): void {
     const mechScan = scanProfileLeaves(MECHANISM_NAMED_YAML);
     const mechDrift = analyzeCatalogDrift(MECHANISM_NAMED_YAML, FIXTURE_CATALOG);
     check('yaml 叶级＋目录对照：机制挂载块的原生叫法不再整行丢弃（加固⑤·未识别块/叶分开计）',
-        jsonEq(mechScan.blocks, ['基本信息', '底牌机制'])
-        && jsonEq(mechScan.leaves.map(row => [row.block, row.leaf]),
-            [['基本信息', '年龄'], ['底牌机制', 'HP 成长'], ['底牌机制', '冷却-判定']])
+        jsonEq(mechScan.blockKeys, ['基本信息', '底牌机制'])
+        && jsonEq(mechScan.leafKeys,
+            ['基本信息·年龄', '底牌机制·HP 成长', '底牌机制·冷却-判定'])
         && mechDrift.mechanismBlocksOutsideCatalog === 1
         && mechDrift.unrecognizedLeavesTotal === 2,
-        `块=${JSON.stringify(mechScan.blocks)} 未识别块=${mechDrift.mechanismBlocksOutsideCatalog} 未识别叶=${mechDrift.unrecognizedLeavesTotal}`);
+        `块=${JSON.stringify(mechScan.blockKeys)} 未识别块=${mechDrift.mechanismBlocksOutsideCatalog} 未识别叶=${mechDrift.unrecognizedLeavesTotal}`);
 
     // 裁决④：块下还没有叶可并时，裸列表项与缩进散文都不再静默丢弃——它们连同
     // 目录外的那一叶（备注）一起进未识别叶，两个未识别计数各归其位（两个块名本身
@@ -870,57 +759,14 @@ function runRedundancyChecks(): void {
         && jsonEq(orphanDrift.catalogDriftLeaves, ['基本信息·备注']),
         `机制挂载块那份=${JSON.stringify(mechDrift.catalogDriftLeaves)} 无主行那份=${JSON.stringify(orphanDrift.catalogDriftLeaves)}`);
 
-    // 加固⑥：档案段此前从不跑形状校验。宿主错误正文在这里落成零叶——它有 2 个
-    // 顶层「块」，只靠「块数 ≥2」放行等于没校验。
-    const envelopeShape = checkProfileShape(HOST_ERROR_ENVELOPE_YAML);
-    check('yaml 形状：宿主错误正文报 NO_LEAVES（加固⑥）',
-        !envelopeShape.ok && envelopeShape.code === 'NO_LEAVES' && envelopeShape.leafCount === 0,
-        `shape=${JSON.stringify(envelopeShape)}`);
-
-    // 裁决⑬：形状闸只看得见块数与叶数，宿主错误正文凑够两个顶层块就能混过去。
-    // 这一条钉住那个洞本身——**该形态现无守卫**：形状闸放行，目录对照体检的
-    // catalogDriftLeaves 只收目录内块里写出的目录外叶，错误正文的两块整块在
-    // 目录外、口径之外恒不触发（下一条把这条边界钉成机判）。语义查重判据面随
-    // 死码退役是有意决策，形状层不因此自行加码。
-    const multiShape = checkProfileShape(HOST_ERROR_MULTI_BLOCK_YAML);
-    check('yaml 形状：错误正文凑够两块时形状闸放行（裁决⑬·该形态现无下游守卫）',
-        multiShape.ok && multiShape.topLevelBlocks === 2 && multiShape.leafCount === 1,
-        `shape=${JSON.stringify(multiShape)}`);
-
-    // 反向钉边界：上一条的洞不是「断言缺失」，目录对照体检在这份错误正文上
-    // 恒零命中是口径使然（两块整块在目录外，不属 catalogDriftLeaves 的
+    // 反向钉边界：目录对照体检在「凑够两顶层块的宿主错误正文」（形态夹具七）
+    // 上恒零命中是口径使然（两块整块在目录外，不属 catalogDriftLeaves 的
     // 「目录内块写出的目录外叶」）。写成机判是为了让后来人不再把它当漏报去补。
     const multiShapeDrift = analyzeCatalogDrift(HOST_ERROR_MULTI_BLOCK_YAML, FIXTURE_CATALOG);
     check('yaml 判据：错误正文（整块目录外）恒不进 catalogDriftLeaves——目录体检只收目录内块的越界叶，故该形态无下游守卫（非漏报）',
         jsonEq(multiShapeDrift.catalogDriftLeaves, []) && multiShapeDrift.mechanismBlocksOutsideCatalog === 2,
         `漂移叶=${JSON.stringify(multiShapeDrift.catalogDriftLeaves)} 目录外块=${multiShapeDrift.mechanismBlocksOutsideCatalog}`);
 
-    const sampleShape = checkProfileShape(REDUNDANCY_SAMPLE);
-    check('yaml 形状：填好的档案形状校验放行（加固⑥的放行侧）',
-        sampleShape.ok && sampleShape.code === null
-        && sampleShape.topLevelBlocks === 7 && sampleShape.leafCount === 12,
-        `shape=${JSON.stringify(sampleShape)}`);
-
-    // LITERAL_SAMPLE：归一后完全同值必命中（别名与名号那叶句尾是全角逗号、
-    // 专属称谓那叶是半角逗号——这一对正是「靠标点表才成立」的用例：两边都折成
-    // 半角才同值）。
-    const literalGroups = literalDuplicateSignatures(LITERAL_SAMPLE);
-    check('判据：LITERAL_SAMPLE 必命中（归一后完全同值·含靠标点表才成立的一对）',
-        jsonEq(literalGroups, ['基本信息·别名与名号|既有关系·专属称谓']),
-        `同值组=${JSON.stringify(literalGroups)}`);
-    // 反转版必零命中：近义改写不由本层判定（判据的语义检出率为零，这是既定边界）。
-    const reversedGroups = literalDuplicateSignatures(LITERAL_REVERSED_SAMPLE);
-    check('判据：LITERAL_SAMPLE 反转版必零命中（近义改写不由本层判定）',
-        reversedGroups.length === 0,
-        `同值组=${JSON.stringify(reversedGroups)}`);
-
-    // REDUNDANCY_SAMPLE：该样本上 literal 零命中是**预期**——三组反例里那些「同一份
-    // 素材被写重」的叶用的都是同义改写，本层按定义抓不到。断言写成「必须零命中」
-    // ——写成「应当命中」等于把砍判据这件事做回来。
-    const sampleGroups = literalDuplicateSignatures(REDUNDANCY_SAMPLE);
-    check('判据：REDUNDANCY_SAMPLE 的 literal 零命中是预期（语义重复不由本层判定·不是漏报）',
-        sampleGroups.length === 0,
-        `同值组=${JSON.stringify(sampleGroups)}`);
     const sampleDrift = analyzeCatalogDrift(REDUNDANCY_SAMPLE, FIXTURE_CATALOG);
     const defaultCatalogDrift = analyzeCatalogDrift(REDUNDANCY_SAMPLE);
     check('判据：REDUNDANCY_SAMPLE 未识别块/叶 0（内联目录与默认目录下各跑一次·叶名未漂移）',
@@ -929,27 +775,6 @@ function runRedundancyChecks(): void {
         `内联目录=块${sampleDrift.mechanismBlocksOutsideCatalog}／叶${sampleDrift.unrecognizedLeavesTotal}`
         + ` 默认目录=块${defaultCatalogDrift.mechanismBlocksOutsideCatalog}／叶${defaultCatalogDrift.unrecognizedLeavesTotal}`);
 
-    // 归一规则机判（上半段）：NFKC 折全角拉丁与**全角标点**、连续空白（含全角
-    // 空格）折成一个半角空格——所以 `，`／`：／`；／`？／`!／`（）` 这些在
-    // PUNCTUATION_FOLD 里不许留条目（NFKC 已经折了，留着即不可达的死配置）。
-    // 另钉死两条**不做**的猜测：大小写不折叠（`MBTI` 与 `mbti` 不是一个事实），
-    // 句尾标点也不剔除（`不喝酒，` 与 `不喝酒` 是两个值，剔除尾部标点靠猜）。
-    check('判据：归一规则机判·NFKC 与空白段（大小写与句尾标点不折叠）',
-        normalizeLeafValue('Ａｇｅ') === 'Age'
-        && normalizeLeafValue('夜校，') === '夜校,'
-        && isSameLeafValue('夜校　代课老师', '夜校 代课老师')
-        && !isSameLeafValue('不喝酒，', '不喝酒')
-        && !isSameLeafValue('MBTI', 'mbti'),
-        `Age=${normalizeLeafValue('Ａｇｅ')} 全角逗号=${normalizeLeafValue('夜校，')} 全角空格=${normalizeLeafValue('夜校　代课老师')}`);
-
-    // 归一规则机判（下半段）：PUNCTUATION_FOLD 里每一个字符各配一条断言，且这
-    // 三条**只有表能成立**——NFKC 都不碰它们（`“”《》—` 的半角形都不是它们），
-    // 把哪一条从表里删掉，对应的那一条立刻翻红。表里新增字符照此补一条。
-    check('判据：PUNCTUATION_FOLD 表内字符逐条机判（每条只有标点表能成立·NFKC 不碰它们）',
-        isSameLeafValue('他说“好”', '他说"好"')
-        && isSameLeafValue('《夜校代课》', '<夜校代课>')
-        && normalizeLeafValue('HP—成长') === 'HP-成长',
-        `引号=${normalizeLeafValue('他说“好”')} 书名号=${normalizeLeafValue('《夜校代课》')} 破折号=${normalizeLeafValue('HP—成长')}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -1358,8 +1183,7 @@ async function runApiChecks(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// 6) persona 端到端（统一端点三段链：curator→personaGen→审稿，都走引擎管线；
-//    审稿回合本身的探针在 7) 段，这里钉的是前两段与整链的面）
+// 6) persona 端到端（统一端点两段链：curator→personaGen，都走引擎管线）
 // ---------------------------------------------------------------------------
 
 async function runPersonaE2EChecks(): Promise<void> {
@@ -1372,7 +1196,6 @@ async function runPersonaE2EChecks(): Promise<void> {
 
     const CURATOR_YAML = '```yaml\n基本信息:\n姓名:\n年龄:\n```';
     const PERSONA_YAML = '```yaml\n姓名: 阿德\n年龄: 20\n```';
-    const REVIEW_NO_REVISION = '无需修改';
     const calls: CapturedRequest[] = [];
     const originalFetch = globalThis.fetch;
     // 段→回执派发表。认不出段就抛（不猜）：猜出来的段会把某一段的 YAML
@@ -1381,7 +1204,6 @@ async function runPersonaE2EChecks(): Promise<void> {
         const stage = stageOfRequest(body);
         if (stage === 'curator') return CURATOR_YAML;
         if (stage === 'personaGen') return PERSONA_YAML;
-        if (stage === 'personaReview') return REVIEW_NO_REVISION;
         throw new Error(`冒烟桩认不出请求段：${JSON.stringify(body.messages.slice(-1))}`);
     };
     globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
@@ -1402,7 +1224,7 @@ async function runPersonaE2EChecks(): Promise<void> {
             // 错误帧形状，只有 OpenAI 形态带 id 前缀（claude/makersuite 等
             // 支不带，custom 不在其列）——host/api-error.ts 的信封判据有效
             // 性系于此。改此处出站源必须连同那边的判据与核实记录一起复核。
-            calls.length === 3
+            calls.length === 2
             && calls[0].url === '/api/backends/chat-completions/generate'
             && calls[0].body.type === 'quiet' && calls[0].body.chat_completion_source === 'custom'
             && calls[0].body.reverse_proxy === 'https://smoke.example.com/v1' && calls[0].body.proxy_password === 'sk-smoke'
@@ -1420,7 +1242,7 @@ async function runPersonaE2EChecks(): Promise<void> {
             && secondJoined.includes('基本信息:') && secondJoined.includes('[SYSTEM_OP: LOGIC_CONSTRAINT]')
             && !secondJoined.includes('{{template}}')
             && lastSecond?.role === 'assistant' && lastSecond?.content.startsWith('```yaml'));
-        check('端到端：三段链结果落地（结果框是最终档案＝末轮审稿修订后的那一份、YAML 剥围栏、策展正常不置回退旗、互斥复位）',
+        check('端到端：两段链结果落地（结果框是最终档案、YAML 剥围栏、策展正常不置回退旗、互斥复位）',
             store.resultText === '姓名: 阿德\n年龄: 20'
             && store.schemaFallback === false
             && store.isProcessing === false && store.processingLabel === '',
@@ -1428,7 +1250,7 @@ async function runPersonaE2EChecks(): Promise<void> {
 
         // 破限注入 e2e：选中「冒烟破限」→ 每段请求的首条消息＝assistant 开场
         // 原文（SSE 桩按消息内容回内容，生成正常完成）。「恰一次」机判锁双注入：
-        // 前缀在每段全文恰出现一次——调用点漏注与重复注都翻红。三段都钉（漏掉
+        // 前缀在每段全文恰出现一次——调用点漏注与重复注都翻红。两段都钉（漏掉
         // 哪一段都在生成链新增一段时才暴露，而那一段漏注时整轮结果照常回来，
         // 只有计数红）。key 写入放 try/finally 复位：e2e 中途 FAIL 不把键泄漏给
         // 后续用例（同进程共享 extension_settings 单例，键状态非隔离）
@@ -1438,11 +1260,11 @@ async function runPersonaE2EChecks(): Promise<void> {
             store.requestText = '破限注入试验';
             await store.generate();
             const jailbreakStages = calls.map(call => stageOfRequest(call.body));
-            const jailbreakBodies = [calls[3], calls[4], calls[5]].map(call => call?.body.messages ?? []);
+            const jailbreakBodies = [calls[2], calls[3]].map(call => call?.body.messages ?? []);
             const jailbreakHeads = jailbreakBodies.map(messages => messages[0]);
-            check('端到端：破限注入前缀按原角色恰一次插每一段请求最前（三段都钉，双注入/漏注入守门）',
-                calls.length === 6
-                && jailbreakStages.slice(3).join(',') === 'curator,personaGen,personaReview'
+            check('端到端：破限注入前缀按原角色恰一次插每一段请求最前（两段都钉，双注入/漏注入守门）',
+                calls.length === 4
+                && jailbreakStages.slice(2).join(',') === 'curator,personaGen'
                 && jailbreakHeads.every(head => head?.role === 'assistant' && head.content === '破限开场白')
                 && jailbreakBodies.every(messages => countOccurrences(messages.map(m => m.content).join('\n'), '破限开场白') === 1)
                 && jailbreakBodies.every(messages => messages.length > 1),
@@ -1462,9 +1284,9 @@ async function runPersonaE2EChecks(): Promise<void> {
             writeJailbreakPreset('不存在预设');
             store.requestText = '悬空破限试验';
             await store.generate();
-            const noJbFirst = (calls[6]?.body.messages ?? [])[0];
+            const noJbFirst = (calls[4]?.body.messages ?? [])[0];
             check('端到端：破限预设悬空时生成照常且不注入',
-                calls.length === 9
+                calls.length === 6
                 && noJbFirst.role !== 'assistant' && noJbFirst.content !== '破限开场白'
                 && store.isProcessing === false,
                 `first=${JSON.stringify(noJbFirst)} calls=${calls.length}`);
@@ -1496,12 +1318,13 @@ async function runPersonaE2EChecks(): Promise<void> {
             await store.generate();
             const blankStages = calls.slice(callsBeforeBlank).map(c => stageOfRequest(c.body));
             const blankRecords = runlog.records.filter(r => r.task === 'persona');
-            check('端到端：策展段首发正文空→同配置补发一次成功（段序 curator,curator,personaGen,personaReview；首发记录翻失败留痕「补发」、补发记录 recovery=resend、结果落地不置回退旗）',
-                blankStages.join(',') === 'curator,curator,personaGen,personaReview'
+            check('端到端：策展段首发正文空→同配置补发一次成功（段序 curator,curator,personaGen；首发记录翻失败留痕「补发」、补发记录 recovery=resend、结果落地不置回退旗）',
+                blankStages.join(',') === 'curator,curator,personaGen'
                 && store.resultText === '姓名: 阿德\n年龄: 20' && store.schemaFallback === false && store.isProcessing === false
-                && blankRecords.length === 4
+                && blankRecords.length === 3
                 && blankRecords[0]?.ok === false && (blankRecords[0]?.error ?? '').includes('补发')
-                && blankRecords[1]?.ok === true && blankRecords[1]?.recovery === 'resend',
+                && blankRecords[1]?.ok === true && blankRecords[1]?.recovery === 'resend'
+                && blankRecords[2]?.ok === true,
                 `stages=${blankStages.join(',')} records=${blankRecords.map(r => `${String(r.ok)}/${r.recovery ?? '-'}/${(r.error ?? '').slice(0, 14)}`).join(' | ')}`);
 
             runlog.clear();
@@ -1511,13 +1334,13 @@ async function runPersonaE2EChecks(): Promise<void> {
             await store.generate();
             const blankStages2 = calls.slice(callsBeforeBlank2).map(c => stageOfRequest(c.body));
             const blankRecords2 = runlog.records.filter(r => r.task === 'persona');
-            check('端到端：策展段补发仍空→恰补发一次（不循环）、两条记录都翻失败，链路回退默认模板不中断（段序 curator,curator,personaGen,personaReview、回退旗置位）',
-                blankStages2.join(',') === 'curator,curator,personaGen,personaReview'
+            check('端到端：策展段补发仍空→恰补发一次（不循环）、两条记录都翻失败，链路回退默认模板不中断（段序 curator,curator,personaGen、回退旗置位）',
+                blankStages2.join(',') === 'curator,curator,personaGen'
                 && store.schemaFallback === true && store.isProcessing === false && store.resultText === '姓名: 阿德\n年龄: 20'
-                && blankRecords2.length === 4
+                && blankRecords2.length === 3
                 && blankRecords2[0]?.ok === false && (blankRecords2[0]?.error ?? '').includes('补发')
                 && blankRecords2[1]?.ok === false && blankRecords2[1]?.recovery === undefined
-                && blankRecords2[2]?.ok === true && blankRecords2[3]?.ok === true,
+                && blankRecords2[2]?.ok === true,
                 `stages=${blankStages2.join(',')} records=${blankRecords2.map(r => `${String(r.ok)}/${r.recovery ?? '-'}/${(r.error ?? '').slice(0, 14)}`).join(' | ')}`);
         } finally {
             globalThis.fetch = stageFetch;
@@ -1631,7 +1454,7 @@ async function runPersonaE2EChecks(): Promise<void> {
         // 间谍临时接管、验毕删除）、结果框保持原值（falsy 判空下纯空白会
         // 静默成功并置空结果框——保留断言的前提是原值非空）、互斥态干净。
         // 调用数只 +4：两段各「首发空＋补发仍空」各 2 次（补发机判见上方
-        // 补发试验），档案段这一关就抛了，第三段（审稿）压根没发
+        // 补发试验），档案段 finalize 这一关就抛了
         const blankToastErrors: string[] = [];
         const blankWindow = globalThis as unknown as { toastr?: Record<string, (message: string) => void> };
         blankWindow.toastr = { error: message => { blankToastErrors.push(message); } };
@@ -1644,7 +1467,7 @@ async function runPersonaE2EChecks(): Promise<void> {
         }) as typeof fetch;
         try {
             await store.generate();
-            check('端到端：档案段空白正文抛「API 返回为空」（两段各首发空＋补发仍空，档案段 finalize 就抛，审稿轮压根没发：错误 toast 在场、结果框保持原值、互斥态干净）',
+            check('端到端：档案段空白正文抛「API 返回为空」（两段各首发空＋补发仍空，档案段 finalize 就抛：错误 toast 在场、结果框保持原值、互斥态干净）',
                 calls.length === callsBeforeBlank + 4
                 && resultBeforeBlank.length > 0 && store.resultText === resultBeforeBlank
                 && store.isProcessing === false && store.processingLabel === ''
@@ -1657,7 +1480,7 @@ async function runPersonaE2EChecks(): Promise<void> {
         // 策展回退可见性：curator 段回拒答散文 → fail-soft 回退内置骨架照常出
         // 档案，但结果必须带「策展回退」标记（store 态 → PersonaTab 简报行）
         // ——否则打包版用户分不清「政策没生效」与「策展回退」（无 devtools，
-        // log.warn 不可见）。三段照发：回退不断链。
+        // log.warn 不可见）。两段照发：回退不断链。
         const FALLBACK_PERSONA_YAML = '```yaml\n基本信息:\n  年龄: 26\n  性别: 女\n```';
         const callsBeforeFallbackCase = calls.length;
         globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
@@ -1666,15 +1489,14 @@ async function runPersonaE2EChecks(): Promise<void> {
             const stage = stageOfRequest(body);
             if (stage === 'curator') return sseResponse('抱歉，我无法按要求输出。');
             if (stage === 'personaGen') return sseResponse(FALLBACK_PERSONA_YAML);
-            if (stage === 'personaReview') return sseResponse('无需修改');
             throw new Error(`冒烟桩认不出请求段：${JSON.stringify(body.messages.slice(-1))}`);
         }) as typeof fetch;
         await store.generate();
-        check('端到端：策展回退可见（curator 拒答→内置骨架照常出档案＋回退标记置位＋三段照发）',
-            calls.length === callsBeforeFallbackCase + 3
+        check('端到端：策展回退可见（curator 拒答→内置骨架照常出档案＋回退标记置位＋两段照发）',
+            calls.length === callsBeforeFallbackCase + 2
             && store.schemaFallback === true
             && store.resultText === '基本信息:\n  年龄: 26\n  性别: 女'
-            && store.reviewBriefText.includes('无可挑剔'),
+            && store.isProcessing === false,
             `calls=${calls.length - callsBeforeFallbackCase} fallback=${String(store.schemaFallback)} result=${store.resultText}`);
 
         // 宿主错误信封在 curator 段：必须抛错中断整条链——第二段不得发出。
@@ -1754,7 +1576,7 @@ async function runPersonaE2EChecks(): Promise<void> {
         const retry400 = calls[prefillRetryBefore + 1]?.body.messages ?? [];
         const afterLearn = calls[prefillRetryBefore + 2]?.body.messages ?? [];
         check('端到端：流内上游错误帧触发去 prefill 重试（首发末条 assistant、重试末条 user、档案段接着不带起手词、成功落地）',
-            calls.length === prefillRetryBefore + 4
+            calls.length === prefillRetryBefore + 3
             && first400[first400.length - 1]?.role === 'assistant'
             && retry400[retry400.length - 1]?.role === 'user'
             && retry400.length === first400.length - 1
@@ -1784,12 +1606,11 @@ async function runPersonaE2EChecks(): Promise<void> {
         store.requestText = '学习触发试验';
         await store.generate();
         check('端到端：去 prefill 重试成功后端点条目落 noPrefill=true（学习经组合根写穿设置域）',
-            calls.length === learnBefore + 4 && readApiDomain().find(p => p.id === 'smoke-endpoint')?.noPrefill === true,
+            calls.length === learnBefore + 3 && readApiDomain().find(p => p.id === 'smoke-endpoint')?.noPrefill === true,
             `calls=${calls.length - learnBefore} noPrefill=${String(readApiDomain().find(p => p.id === 'smoke-endpoint')?.noPrefill)}`);
 
         // 已标记端点（学习后的下一轮）：路由经 resolveTaskRoute 带出 noPrefill
-        // ＝true，两条带起手词的段实发 body 末条都应是 user（起手词被摘、生成照常
-        // 成功；审稿轮本就不带起手词，末条恒 user 不构成这条的判据）
+        // ＝true，两条带起手词的段实发 body 末条都应是 user（起手词被摘、生成照常成功）
         const gatedBefore = calls.length;
         globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
             const body = JSON.parse(String(init?.body ?? '{}')) as CapturedRequest['body'];
@@ -1802,7 +1623,7 @@ async function runPersonaE2EChecks(): Promise<void> {
         const gatedSecond = calls[gatedBefore + 1]?.body.messages ?? [];
         check('端到端：已标记端点两条带起手词的段实发 body 末条均为 user（起手词被摘、生成照常成功）',
             readApiDomain().find(p => p.id === 'smoke-endpoint')?.noPrefill === true
-            && calls.length === gatedBefore + 3
+            && calls.length === gatedBefore + 2
             && gatedFirst[gatedFirst.length - 1]?.role === 'user'
             && gatedSecond[gatedSecond.length - 1]?.role === 'user'
             && store.resultText === '姓名: 阿德\n年龄: 20'
@@ -1850,136 +1671,55 @@ async function runPersonaE2EChecks(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// 7) 审稿回合（AI 调用 3）
+// 7) 目录漂移告警（档案段收尾的本地体检：非 AI 调用，诊断不参与成败）
 // ---------------------------------------------------------------------------
 
-/** 审稿探针夹具：策展段回两块骨架（档案块集是它的子集，档案段才过 finalize）。 */
-const REVIEW_STUB_CURATOR_YAML = '```yaml\n基本信息:\n身份定位:\n别名与名号:\n生活习性:\n起床:\n夜宵:\n```';
+/** 漂移探针夹具：策展段回两块骨架（档案块集是它的子集，档案段才过 finalize）。 */
+const DRIFT_PROBE_CURATOR_YAML = '```yaml\n基本信息:\n身份定位:\n别名与名号:\n生活习性:\n起床:\n夜宵:\n```';
 
-/** 审稿探针夹具档案：两块四叶，四个叶值互不相同——首轮本身不触发任何判定。 */
-const REVIEW_STUB_PROFILE_YAML = '```yaml\n基本信息:\n  身份定位: 城南码头3号泊位的夜班调度\n  别名与名号: 街面上都叫他「阿槐」\n生活习性:\n  起床: 天没亮就起，先去巷口买豆浆\n  夜宵: 收摊前必去吃一碗热汤面\n```';
+/** 漂移探针夹具档案：两块四叶（零漂移对照组）。 */
+const DRIFT_PROBE_PROFILE_YAML = '```yaml\n基本信息:\n  身份定位: 城南码头3号泊位的夜班调度\n  别名与名号: 街面上都叫他「阿槐」\n生活习性:\n  起床: 天没亮就起，先去巷口买豆浆\n  夜宵: 收摊前必去吃一碗热汤面\n```';
 
-/** 同一份档案剥围栏后的正文（结果框该逐字等于它）。 */
-const REVIEW_STUB_PROFILE_TEXT = '基本信息:\n  身份定位: 城南码头3号泊位的夜班调度\n  别名与名号: 街面上都叫他「阿槐」\n生活习性:\n  起床: 天没亮就起，先去巷口买豆浆\n  夜宵: 收摊前必去吃一碗热汤面';
+/** 同一份档案剥围栏后的正文（零漂移对照组的输入）。 */
+const DRIFT_PROBE_PROFILE_TEXT = '基本信息:\n  身份定位: 城南码头3号泊位的夜班调度\n  别名与名号: 街面上都叫他「阿槐」\n生活习性:\n  起床: 天没亮就起，先去巷口买豆浆\n  夜宵: 收摊前必去吃一碗热汤面';
+
+/** 漂移组档案剥围栏后的正文（落地期望：目录内块多出的 籍贯 原样在档）。 */
+const DRIFT_PROBE_DRIFT_PROFILE_TEXT = '基本信息:\n  身份定位: 城南码头3号泊位的夜班调度\n  籍贯: 城南码头镇\n生活习性:\n  起床: 天没亮就起，先去巷口买豆浆\n  夜宵: 收摊前必去吃一碗热汤面';
 
 /**
  * 目录漂移探针夹具：`基本信息`（目录内块）里多写了一叶 `籍贯`，外加一块
  * 机制挂载块 `生活习性`（整块在目录外，它的叶按设计永远不必补）。两个形状
  * 各钉一头：前者该进漂移计数，后者不该——触发口径含了它，告警就废了。
  */
-const REVIEW_STUB_DRIFT_PROFILE_YAML = '```yaml\n基本信息:\n  身份定位: 城南码头3号泊位的夜班调度\n  籍贯: 城南码头镇\n生活习性:\n  起床: 天没亮就起，先去巷口买豆浆\n  夜宵: 收摊前必去吃一碗热汤面\n```';
+const DRIFT_PROBE_DRIFT_PROFILE_YAML = '```yaml\n基本信息:\n  身份定位: 城南码头3号泊位的夜班调度\n  籍贯: 城南码头镇\n生活习性:\n  起床: 天没亮就起，先去巷口买豆浆\n  夜宵: 收摊前必去吃一碗热汤面\n```';
 
 /**
- * 审稿整档回执的落档期望：只改了 起床 一叶的档案（剥围栏后正文）。骨架与未涉重
- * 叶刻意和 REVIEW_STUB_PROFILE_TEXT 逐字相同——「未涉重叶逐字保留」就是靠这组
- * 逐字相等断言钉住的。
+ * 目录漂移告警探针（真跑公开入口 runGeneration）：告警挂在档案段收尾——
+ *   1. 两段实发（curator,personaGen），档案落地后恰一条「目录漂移」warn；
+ *   2. 载荷只有计数与符号名（**不带档案内文**——运行日志会被用户翻，档案
+ *      正文是私事），触发只认「目录内块里写出的目录外叶」（机制挂载块那两叶
+ *      不进，否则每份正常档案都喊漂移）；
+ *   3. 零漂移的档案整链跑完一条 warn 都不打。
+ * 盯 console.warn——ttlog 的 WARN 就是 console.warn ＋ 环形缓冲，两条路径
+ * 同一份数据，探针抓前者即可。
  */
-const REVIEW_STUB_REWRITE_TEXT = '基本信息:\n  身份定位: 城南码头3号泊位的夜班调度\n  别名与名号: 街面上都叫他「阿槐」\n生活习性:\n  起床: 天亮透了才出门，先给面摊送两碗豆浆过去\n  夜宵: 收摊前必去吃一碗热汤面';
-
-/** 整档回执＝落档期望套围栏（模型按两态契约回的完整档案）。 */
-const REVIEW_STUB_REWRITE_YAML = '```yaml\n' + REVIEW_STUB_REWRITE_TEXT + '\n```';
-
-/**
- * 皮毛漂移回执：与整档回执同一处改动，但未涉重的 身份定位 被模型顺手把
- * 「3」写成全角「３」——归一后与原值同值，合并守卫必须还原原文行（落档期望
- * 仍是 REVIEW_STUB_REWRITE_TEXT，模型变体不得落档），简报也不得把它点成
- * 修订叶。
- */
-const REVIEW_STUB_COSMETIC_YAML = '```yaml\n基本信息:\n  身份定位: 城南码头３号泊位的夜班调度\n  别名与名号: 街面上都叫他「阿槐」\n生活习性:\n  起床: 天亮透了才出门，先给面摊送两碗豆浆过去\n  夜宵: 收摊前必去吃一碗热汤面\n```';
-
-/** 多行列表叶探针档案：夜宵 承载为列表叶（'- ' 项），其余与默认档案同构。 */
-const REVIEW_STUB_LIST_PROFILE_YAML = '```yaml\n基本信息:\n  身份定位: 城南码头3号泊位的夜班调度\n  别名与名号: 街面上都叫他「阿槐」\n生活习性:\n  起床: 天没亮就起，先去巷口买豆浆\n  夜宵:\n    - 收摊前必去吃一碗热汤面\n    - 再绕到桥头买两串烤豆腐\n```';
-
-/**
- * 多行列表叶修订回执：整份档案的叶层刻意比原档深一级（叶行 4 空格、列表项
- * 8 空格）——移植守卫必须把模型该叶行区间整体平移回原档列位（项行 6 空格），
- * 且新增的第三项一并落档。
- */
-const REVIEW_STUB_LIST_REPLY_YAML = '```yaml\n基本信息:\n    身份定位: 城南码头3号泊位的夜班调度\n    别名与名号: 街面上都叫他「阿槐」\n生活习性:\n    起床: 天没亮就起，先去巷口买豆浆\n    夜宵:\n        - 收摊前先给面摊伙计送一碗热汤面\n        - 再绕到桥头买两串烤豆腐\n        - 顺手给守渡口的老人捎一份\n```';
-
-/** 多行列表叶修订的落档期望：键行回 2 格、列表项平移到 6 格、三项齐全。 */
-const REVIEW_STUB_LIST_MERGED = '基本信息:\n  身份定位: 城南码头3号泊位的夜班调度\n  别名与名号: 街面上都叫他「阿槐」\n生活习性:\n  起床: 天没亮就起，先去巷口买豆浆\n  夜宵:\n      - 收摊前先给面摊伙计送一碗热汤面\n      - 再绕到桥头买两串烤豆腐\n      - 顺手给守渡口的老人捎一份';
-
-/** 骨架漂移回执：模型把 夜宵 整叶删了——修订轮不得动策展结果，整轮作废。 */
-const REVIEW_STUB_SKELETON_DRIFT_YAML = '```yaml\n基本信息:\n  身份定位: 城南码头3号泊位的夜班调度\n  别名与名号: 街面上都叫他「阿槐」\n生活习性:\n  起床: 天没亮就起，先去巷口买豆浆\n```';
-
-/** 零变化回执：回了一份与原档逐字相同的档案——说了要修订却什么都没改。 */
-const REVIEW_STUB_ZERO_CHANGE_YAML = '```yaml\n' + REVIEW_STUB_PROFILE_TEXT + '\n```';
-
-/** 新增同值回执：把 起床 改成与 夜宵 完全同值——制造新的完全同值组。 */
-const REVIEW_STUB_NEW_DUP_YAML = '```yaml\n基本信息:\n  身份定位: 城南码头3号泊位的夜班调度\n  别名与名号: 街面上都叫他「阿槐」\n生活习性:\n  起床: 收摊前必去吃一碗热汤面\n  夜宵: 收摊前必去吃一碗热汤面\n```';
-
-/**
- * 空值改写回执：整档抄写时把有值的 夜宵 漏抄成空值（`键:` 形态）——这不是
- * 修订而是丢内容。除这一处空值外与整档回执同构（骨架一致、起床真改且与原值
- * 不同），骨架校验与零变化/同值组两道校验都拦不住它——唯一该拦它的是空值守卫。
- */
-const REVIEW_STUB_EMPTY_VALUE_YAML = '```yaml\n基本信息:\n  身份定位: 城南码头3号泊位的夜班调度\n  别名与名号: 街面上都叫他「阿槐」\n生活习性:\n  起床: 天亮透了才出门，先给面摊送两碗豆浆过去\n  夜宵:\n```';
-
-/**
- * 真实 400 帧（网关「末条是模型轮」那一族）。本探针用它断言**审稿轮 400 不
- * 走去起手词重试**：审稿轮本就不带起手词，没有可去的东西，重发只会把同一条
- * 请求原样再发一遍。
- */
-const REVIEW_STUB_BAD_REQUEST_FRAME = 'data: {"error":{"message":"upstream status 400: {\\"error\\":{\\"code\\":400,\\"message\\":\\"Requests ending with a model turn are not supported.\\",\\"status\\":\\"INVALID_ARGUMENT\\"}}","type":"invalid_request_error","param":null,"code":"invalid_argument"}}\n\n';
-
-/**
- * 审稿回合探针（真跑公开入口 runGeneration／store，不直接调纯函数）：
- *   1. 审稿请求**无条件**发出（判据层零命中也发——判据层的语义检出率为零，
- *      它不是触发器；
- *   2. 实发 body 携带整份档案、指令并进 messages，且**本轮不带起手词**
- *      （末条是 user 的审稿指令）；
- *   3. 模型给的整份档案经逐叶合并守卫落档：断言改后档案逐字＝只换真变叶的
- *      那一份（未涉重叶的归一同值漂移还原为原文行），不只断言「报出命中」；
- *   4. 审稿失败时结果框仍是首轮内容、简报落降级态（不抛给用户）。
- * 读的是实发 body（calls[i].body.messages），不是传进 requestOnce 的那份
- * messages——后者与实发面可以分家，而分家不产生任何报错。
- */
-async function runPersonaReviewChecks(): Promise<void> {
-    const store = usePersonaStore();
+async function runCatalogDriftChecks(): Promise<void> {
     writeApiDomain([{ id: 'smoke-endpoint', name: '冒烟服务商', url: 'https://smoke.example.com/v1', key: 'sk-smoke', models: ['smoke-model'], noPrefill: false }]);
     seedTaskProfiles('smoke-endpoint', 'smoke-model');
-    store.requestText = '审稿回合试验';
-    store.isProcessing = false;
 
     const originalFetch = globalThis.fetch;
-    interface ReviewStubOptions {
-        /** 审稿段按尝试序取的回执（首项＝首次审稿请求该拿到的内容）。 */
-        reviewReplies: string[];
-        /** 审稿段首次请求是否被 400 拒收（用来断言本轮不走去起手词重试）。 */
-        rejectReview?: boolean;
-        /**
-         * 审稿段的 fetch 直接 reject（模拟非 400 族的传输失败：网关 5xx 原文、
-         * 中途断流等）。用来断言「档案已经生成成功」时审稿怎么失败都只降级。
-         */
-        failReview?: string;
-        /** 档案段的回执（默认 REVIEW_STUB_PROFILE_YAML；漂移那组换一份带目录外叶的）。 */
-        profileYaml?: string;
-    }
-    const installStub = (calls: CapturedRequest[], options: ReviewStubOptions): void => {
-        let rejected = false;
-        let replied = 0;
+    const installStub = (calls: CapturedRequest[], profileYaml: string): void => {
         globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
             const body = JSON.parse(String(init?.body ?? '{}')) as CapturedRequest['body'];
             calls.push({ url: String(url), body });
             const stage = stageOfRequest(body);
-            if (stage === 'curator') return sseResponse(REVIEW_STUB_CURATOR_YAML);
-            if (stage === 'personaGen') return sseResponse(options.profileYaml ?? REVIEW_STUB_PROFILE_YAML);
-            if (stage === 'personaReview') {
-                if (options.failReview) throw new Error(options.failReview);
-                if (options.rejectReview && !rejected) {
-                    rejected = true;
-                    return fakeSSEStream([REVIEW_STUB_BAD_REQUEST_FRAME]);
-                }
-                const reply = options.reviewReplies[replied];
-                replied += 1;
-                return sseResponse(reply ?? '');
-            }
-            throw new Error(`审稿探针桩认不出请求段：${JSON.stringify(body.messages.slice(-1))}`);
+            if (stage === 'curator') return sseResponse(DRIFT_PROBE_CURATOR_YAML);
+            if (stage === 'personaGen') return sseResponse(profileYaml);
+            throw new Error(`漂移探针桩认不出请求段：${JSON.stringify(body.messages.slice(-1))}`);
         }) as typeof fetch;
     };
     // 能力记忆不在本段关注面（e2e 已锁它的落档口径），事件回调空实现即可
-    const runReview = (request: string): Promise<GenerationResult> => runGeneration({
+    const runDrift = (request: string): Promise<GenerationResult> => runGeneration({
         route: { providerId: 'smoke-endpoint', identity: { kind: 'provider', url: 'https://smoke.example.com/v1', key: 'sk-smoke' }, model: 'smoke-model', temperature: 1, reasoningEffort: 'high', noPrefill: false },
         request,
         wiText: '',
@@ -1988,200 +1728,24 @@ async function runPersonaReviewChecks(): Promise<void> {
     });
 
     try {
-        // 任务头字面（变异 3 的判别力主锚）：stageOfRequest 靠它认段，常量与
-        // 字面量分家——审稿任务头被改字时，stages 会抛「认不出请求段」，这条
-        // 与下一条都红。
-        check('审稿：任务头字面＝[任务：审稿并修订]（派发判据与字面期望分家）',
-            PERSONA_REVIEW_TASK_HEAD === '[任务：审稿并修订]',
-            `head=${PERSONA_REVIEW_TASK_HEAD}`);
-
-        const plainCalls: CapturedRequest[] = [];
-        installStub(plainCalls, { reviewReplies: ['无需修改'] });
-        const plain = await runReview('无条件审稿试验');
-        const stages = plainCalls.map(call => stageOfRequest(call.body));
-        check('审稿：判据层零命中仍无条件发出审稿轮（三段实发、末段认得出审稿指令、回执「无需修改」落无可挑剔态、档案逐字未动）',
-            literalDuplicateSignatures(REVIEW_STUB_PROFILE_TEXT).length === 0
-            && stages.join(',') === 'curator,personaGen,personaReview'
-            && plain.review.kind === 'none'
-            && plain.profile === REVIEW_STUB_PROFILE_TEXT,
-            `stages=${stages.join(',')} review=${JSON.stringify(plain.review)} profile=${JSON.stringify(plain.profile)}`);
-
-        const reviewMessages = plainCalls[2].body.messages;
-        const reviewJoined = reviewMessages.map(message => message.content).join('\n');
-        const reviewLast = reviewMessages[reviewMessages.length - 1];
-        check('审稿：指令并进 messages 且携带整份档案、末条是 user 的审稿指令（本轮不带起手词：YAML 起手词会把模型钉在续写态上、压掉「无需修改」四字态）',
-            reviewJoined.includes(PERSONA_REVIEW_TASK_HEAD)
-            && reviewJoined.includes('<profile>')
-            && reviewJoined.includes(REVIEW_STUB_PROFILE_TEXT)
-            && reviewJoined.includes(PERSONA_GEN_TASK_HEAD)
-            && !reviewMessages.some(message => message.role === 'assistant')
-            && reviewLast?.role === 'user'
-            && reviewLast.content.startsWith(PERSONA_REVIEW_TASK_HEAD),
-            `lastRole=${reviewLast?.role} assistantTurns=${reviewMessages.filter(message => message.role === 'assistant').length} hasProfile=${reviewJoined.includes(REVIEW_STUB_PROFILE_TEXT)}`);
-
-        const rejectCalls: CapturedRequest[] = [];
-        installStub(rejectCalls, { reviewReplies: ['无需修改'], rejectReview: true });
-        const rejected = await runReview('审稿 400 不重试试验');
-        check('审稿：400 不触发去起手词重试（三段共 3 次请求，没有第 4 次重发），失败落降级态并保留首轮档案（不带起手词是本轮的决定，不是端点能力降级）',
-            rejectCalls.length === 3
-            && rejectCalls[2].body.messages[rejectCalls[2].body.messages.length - 1]?.role === 'user'
-            && rejected.review.kind === 'failed'
-            && rejected.review.reason === TEXT.REVIEW_BRIEF.FAILURE_REASON.REQUEST
-            && rejected.profile === REVIEW_STUB_PROFILE_TEXT,
-            `calls=${rejectCalls.length} review=${JSON.stringify(rejected.review)}`);
-
-        const rewriteCalls: CapturedRequest[] = [];
-        installStub(rewriteCalls, { reviewReplies: [REVIEW_STUB_REWRITE_YAML] });
-        const rewritten = await runReview('审稿整档落档试验');
-        const rewrittenBrief = renderReviewBrief(rewritten.review);
-        check('审稿：整份修订落档（改后档案逐字＝只换了真变叶的那一份、未涉重叶逐字保留，简报落「已修订」态并按「块·叶」点名真变叶）',
-            rewritten.profile === REVIEW_STUB_REWRITE_TEXT
-            && rewritten.profile.includes('  起床: 天亮透了才出门，先给面摊送两碗豆浆过去')
-            && rewritten.review.kind === 'rewritten'
-            && rewrittenBrief === '模型审稿：修订 1 处 —— 生活习性·起床',
-            `profile=${JSON.stringify(rewritten.profile)} brief=${rewrittenBrief}`);
-
-        const unfencedCalls: CapturedRequest[] = [];
-        installStub(unfencedCalls, { reviewReplies: [REVIEW_STUB_REWRITE_TEXT] });
-        const unfenced = await runReview('审稿无围栏整档回执试验');
-        const unfencedBrief = renderReviewBrief(unfenced.review);
-        check('审稿：无围栏整档回执落档（宽松剥围栏后仍走骨架与逐叶合并守卫）',
-            unfenced.profile === REVIEW_STUB_REWRITE_TEXT
-            && unfenced.review.kind === 'rewritten'
-            && unfencedBrief === '模型审稿：修订 1 处 —— 生活习性·起床',
-            `profile=${JSON.stringify(unfenced.profile)} brief=${unfencedBrief}`);
-
-        const cosmeticCalls: CapturedRequest[] = [];
-        installStub(cosmeticCalls, { reviewReplies: [REVIEW_STUB_COSMETIC_YAML] });
-        const cosmetic = await runReview('审稿皮毛漂移还原试验');
-        const cosmeticBrief = renderReviewBrief(cosmetic.review);
-        check('审稿：皮毛漂移还原（未涉重叶的全角变体归一同值——原文行逐字回、模型变体不落档、简报不点它）',
-            cosmetic.profile === REVIEW_STUB_REWRITE_TEXT
-            && !cosmetic.profile.includes('３')
-            && cosmetic.profile.includes('城南码头3号泊位的夜班调度')
-            && cosmeticBrief === '模型审稿：修订 1 处 —— 生活习性·起床',
-            `profile=${JSON.stringify(cosmetic.profile)} brief=${cosmeticBrief}`);
-
-        const listCalls: CapturedRequest[] = [];
-        installStub(listCalls, { reviewReplies: [REVIEW_STUB_LIST_REPLY_YAML], profileYaml: REVIEW_STUB_LIST_PROFILE_YAML });
-        const listRewritten = await runReview('审稿列表叶修订试验');
-        const listBrief = renderReviewBrief(listRewritten.review);
-        check('审稿：多行列表叶修订（模型该叶行区间整段移植、缩进按两侧行首空白差值平移回原档列位、新增列表项一并落档）',
-            listRewritten.profile === REVIEW_STUB_LIST_MERGED
-            && listRewritten.profile.includes('      - 收摊前先给面摊伙计送一碗热汤面')
-            && listRewritten.profile.includes('  起床: 天没亮就起，先去巷口买豆浆')
-            && listBrief === '模型审稿：修订 1 处 —— 生活习性·夜宵',
-            `profile=${JSON.stringify(listRewritten.profile)} brief=${listBrief}`);
-
-        // 降级面走组合根：结果框与简报都是用户可见面，store 这条路才验得到
-        const reviewToastErrors: string[] = [];
-        const reviewWindow = globalThis as unknown as { toastr?: Record<string, (message: string) => void> };
-        reviewWindow.toastr = { error: message => { reviewToastErrors.push(message); } };
-        const blankCalls: CapturedRequest[] = [];
-        try {
-            installStub(blankCalls, { reviewReplies: ['  \n\t '] });
-            store.requestText = '审稿空白试验';
-            await store.generate();
-        } finally {
-            delete reviewWindow.toastr;
-        }
-        check('审稿：响应为空降级（结果框仍是首轮内容、简报落「没能跑完」态且原因取自白名单、不弹错误）',
-            store.resultText === REVIEW_STUB_PROFILE_TEXT
-            && store.reviewBriefText === `模型审稿：没能跑完，已保留上一版结果 —— ${TEXT.REVIEW_BRIEF.FAILURE_REASON.EMPTY}`
-            && store.isProcessing === false
-            && reviewToastErrors.length === 0,
-            `result=${JSON.stringify(store.resultText)} brief=${store.reviewBriefText} toast=${JSON.stringify(reviewToastErrors)}`);
-
-        // 降级保证是结构性的、不挑失败形态：这里让审稿段的 fetch 直接 reject
-        // （非 400 族——400 族那条已有断言），并盯住两件事——结果框仍是首轮档案
-        // （archive 已生成成功不该被顶成一条错误 toast），以及真因带栈进运行
-        // 日志（ttlog 的 ERROR 走 console.error）。
-        const storeRewriteCalls: CapturedRequest[] = [];
-        installStub(storeRewriteCalls, { reviewReplies: [REVIEW_STUB_REWRITE_YAML] });
-        store.requestText = '审稿 store 路径修订试验';
-        await store.generate();
-        check('审稿：store 路径的结果框是审稿后的那一份（不是修订前的首轮档案）：修订后档案逐字在框内、简报落「已修订」态',
-            store.resultText === REVIEW_STUB_REWRITE_TEXT
-            && store.reviewBriefText === '模型审稿：修订 1 处 —— 生活习性·起床'
-            && store.isProcessing === false,
-            `result=${JSON.stringify(store.resultText)} brief=${store.reviewBriefText}`);
-
-        const failedRoundToastErrors: string[] = [];
-        const failedRoundWindow = globalThis as unknown as { toastr?: Record<string, (message: string) => void> };
-        const failedRoundErrors: string[] = [];
-        const originalConsoleError = console.error;
-        failedRoundWindow.toastr = { error: message => { failedRoundToastErrors.push(message); } };
-        console.error = (...args: unknown[]) => { failedRoundErrors.push(args.map(arg => String(arg)).join(' ')); };
-        const failCalls: CapturedRequest[] = [];
-        try {
-            installStub(failCalls, { reviewReplies: [], failReview: '上游 500：审稿段传输失败（冒烟注入）' });
-            store.requestText = '审稿收尾抛错试验';
-            await store.generate();
-        } finally {
-            console.error = originalConsoleError;
-            delete failedRoundWindow.toastr;
-        }
-        check('审稿：审稿轮收尾抛错（非 400 族）也只降级不外抛——档案生成成功时结果框仍是首轮内容、简报落「没能跑完」态、不弹错误，真因带栈进运行日志',
-            store.resultText === REVIEW_STUB_PROFILE_TEXT
-            && store.reviewBriefText === `模型审稿：没能跑完，已保留上一版结果 —— ${TEXT.REVIEW_BRIEF.FAILURE_REASON.REQUEST}`
-            && store.isProcessing === false
-            && failedRoundToastErrors.length === 0
-            && failCalls.length === 3
-            && failedRoundErrors.some(line => line.includes('审稿轮未能完成')),
-            `result=${JSON.stringify(store.resultText)} brief=${store.reviewBriefText} toast=${JSON.stringify(failedRoundToastErrors)} errorLogs=${failedRoundErrors.length}`);
-
-        const skeletonDriftCalls: CapturedRequest[] = [];
-        installStub(skeletonDriftCalls, { reviewReplies: [REVIEW_STUB_SKELETON_DRIFT_YAML] });
-        const skeletonDrift = await runReview('审稿骨架漂移试验');
-        const zeroChangeCalls: CapturedRequest[] = [];
-        installStub(zeroChangeCalls, { reviewReplies: [REVIEW_STUB_ZERO_CHANGE_YAML] });
-        const zeroChange = await runReview('审稿零变化试验');
-        const newDuplicateCalls: CapturedRequest[] = [];
-        installStub(newDuplicateCalls, { reviewReplies: [REVIEW_STUB_NEW_DUP_YAML] });
-        const newDuplicate = await runReview('审稿制造新同值试验');
-        const unusableBrief = `模型审稿：没能跑完，已保留上一版结果 —— ${TEXT.REVIEW_BRIEF.FAILURE_REASON.UNUSABLE}`;
-        check('审稿：骨架漂移拒（模型删一叶＝动了策展结果——整轮回滚，简报落「解析不了审稿结果」）',
-            skeletonDrift.profile === REVIEW_STUB_PROFILE_TEXT
-            && renderReviewBrief(skeletonDrift.review) === unusableBrief,
-            `profile=${JSON.stringify(skeletonDrift.profile)} brief=${renderReviewBrief(skeletonDrift.review)}`);
-        check('审稿：零变化拒绝（没回「无需修改」却逐叶比对零改动——回滚首轮档案，简报落「解析不了审稿结果」）',
-            zeroChange.profile === REVIEW_STUB_PROFILE_TEXT
-            && renderReviewBrief(zeroChange.review) === unusableBrief,
-            `profile=${JSON.stringify(zeroChange.profile)} brief=${renderReviewBrief(zeroChange.review)}`);
-        check('审稿：新增完全同值组拒（原样迁移：修订撞出与未改叶完全同值的新组——回滚首轮档案，简报落「解析不了审稿结果」）',
-            newDuplicate.profile === REVIEW_STUB_PROFILE_TEXT
-            && renderReviewBrief(newDuplicate.review) === unusableBrief,
-            `profile=${JSON.stringify(newDuplicate.profile)} brief=${renderReviewBrief(newDuplicate.review)}`);
-
-        const emptyValueCalls: CapturedRequest[] = [];
-        installStub(emptyValueCalls, { reviewReplies: [REVIEW_STUB_EMPTY_VALUE_YAML] });
-        const emptyValue = await runReview('审稿空值改写试验');
-        check('审稿：空值改写拒绝（模型漏抄值不得清空原档——整轮回滚，简报落「解析不了审稿结果」）',
-            emptyValue.profile === REVIEW_STUB_PROFILE_TEXT
-            && renderReviewBrief(emptyValue.review) === unusableBrief,
-            `profile=${JSON.stringify(emptyValue.profile)} brief=${renderReviewBrief(emptyValue.review)}`);
-
-        // 目录漂移告警：盯 console.warn——ttlog 的 WARN 就是 console.warn ＋
-        // 环形缓冲，两条路径同一份数据，探针抓前者即可。载荷口径钉两件事：只有
-        // 计数与符号名（**不带档案内文**——运行日志会被用户翻，档案正文是私事），
-        // 触发只认「目录内块里写出的目录外叶」（机制挂载块那两叶不进，否则每份
-        // 正常档案都喊漂移）。
         const driftWarns: string[] = [];
         const originalConsoleWarn = console.warn;
         console.warn = (...args: unknown[]) => { driftWarns.push(args.map(arg => typeof arg === 'string' ? arg : JSON.stringify(arg)).join(' ')); };
         const driftCalls: CapturedRequest[] = [];
         let driftRun: GenerationResult | undefined;
         try {
-            installStub(driftCalls, { reviewReplies: ['无需修改'], profileYaml: REVIEW_STUB_DRIFT_PROFILE_YAML });
-            driftRun = await runReview('审稿目录漂移告警试验');
+            installStub(driftCalls, DRIFT_PROBE_DRIFT_PROFILE_YAML);
+            driftRun = await runDrift('目录漂移告警试验');
         } finally {
             console.warn = originalConsoleWarn;
         }
+        const driftStages = driftCalls.map(call => stageOfRequest(call.body));
         const driftLines = driftWarns.filter(line => line.includes('目录漂移'));
         const driftPayload = JSON.parse(driftLines[0]?.slice(driftLines[0].indexOf('{')) ?? '{}') as Record<string, unknown>;
-        check('审稿：目录漂移 warn 打在审稿轮收尾（模型回「无需修改」那条路也打：没人修订就没人会发现目录漂了），载荷只有计数与符号名、不带档案内文，机制挂载块的叶不进计数',
-            driftLines.length === 1
-            && driftRun?.review.kind === 'none'
+        check('漂移：warn 打在档案段收尾（两段实发、档案落地后恰一条），载荷只有计数与符号名、不带档案内文，机制挂载块的叶不进计数',
+            driftStages.join(',') === 'curator,personaGen'
+            && driftRun?.profile === DRIFT_PROBE_DRIFT_PROFILE_TEXT
+            && driftLines.length === 1
             && driftPayload.catalogDriftLeaves === 1
             && driftPayload.mechanismBlocksOutsideCatalog === 1
             && driftPayload.unrecognizedLeavesTotal === 3
@@ -2189,37 +1753,26 @@ async function runPersonaReviewChecks(): Promise<void> {
             && !driftLines[0].includes('城南码头镇')
             && !driftLines[0].includes('天没亮就起')
             && !driftLines[0].includes('夜班调度'),
-            `warn=${driftLines[0] ?? '（未打出）'}`);
-        // 零漂移时不打：默认那份档案（目录内块只用目录里的叶 ＋ 一块机制挂载块）
+            `stages=${driftStages.join(',')} warn=${driftLines[0] ?? '（未打出）'}`);
+
+        // 零漂移时不打：对照组那份档案（目录内块只用目录里的叶 ＋ 一块机制挂载块）
         // 同样走完整条链，一条目录漂移 warn 都不该有。
         const cleanWarns: string[] = [];
         const cleanCalls: CapturedRequest[] = [];
         console.warn = (...args: unknown[]) => { cleanWarns.push(args.map(arg => typeof arg === 'string' ? arg : JSON.stringify(arg)).join(' ')); };
+        let cleanRun: GenerationResult | undefined;
         try {
-            installStub(cleanCalls, { reviewReplies: ['无需修改'] });
-            await runReview('审稿零漂移不告警试验');
+            installStub(cleanCalls, DRIFT_PROBE_PROFILE_YAML);
+            cleanRun = await runDrift('目录漂移零告警试验');
         } finally {
             console.warn = originalConsoleWarn;
         }
-        check('审稿：目录漂移计数为零时一条 warn 都不打（默认夹具无目录外叶、机制块不计）',
-            cleanWarns.filter(line => line.includes('目录漂移')).length === 0
-            && analyzeCatalogDrift(REVIEW_STUB_PROFILE_TEXT).catalogDriftLeaves.length === 0
-            && analyzeCatalogDrift(REVIEW_STUB_PROFILE_TEXT).mechanismBlocksOutsideCatalog === 1,
+        check('漂移：目录漂移计数为零时一条 warn 都不打（对照组无目录外叶、机制块不计）',
+            cleanRun?.profile === DRIFT_PROBE_PROFILE_TEXT
+            && cleanWarns.filter(line => line.includes('目录漂移')).length === 0
+            && analyzeCatalogDrift(DRIFT_PROBE_PROFILE_TEXT).catalogDriftLeaves.length === 0
+            && analyzeCatalogDrift(DRIFT_PROBE_PROFILE_TEXT).mechanismBlocksOutsideCatalog === 1,
             `warns=${cleanWarns.filter(line => line.includes('目录漂移')).length}`);
-
-        const resultBeforeBriefProbe = store.resultText;
-        const briefBeforeProbe = store.reviewBrief;
-        store.resultText = '';
-        const emptyBoxBrief = store.reviewBriefText;
-        store.resultText = resultBeforeBriefProbe;
-        store.reviewBrief = briefBeforeProbe;
-        check('审稿：四态文案逐字（无可挑剔／没能跑完／未运行 ＋ 失败原因白名单恰三项 ＋ 空结果框时显示未运行态）',
-            renderReviewBrief({ kind: 'none' }) === '模型审稿：无可挑剔'
-            && renderReviewBrief({ kind: 'failed', reason: TEXT.REVIEW_BRIEF.FAILURE_REASON.REQUEST }) === '模型审稿：没能跑完，已保留上一版结果 —— 请求失败'
-            && renderReviewBrief(REVIEW_BRIEF_NOT_RUN) === '模型审稿：未运行'
-            && Object.values(TEXT.REVIEW_BRIEF.FAILURE_REASON).join('|') === '响应为空|解析不了审稿结果|请求失败'
-            && emptyBoxBrief === '模型审稿：未运行',
-            `empty=${emptyBoxBrief} reasons=${Object.values(TEXT.REVIEW_BRIEF.FAILURE_REASON).join('|')}`);
     } finally {
         globalThis.fetch = originalFetch;
         writeApiDomain([]);
@@ -2525,7 +2078,7 @@ function runShellHookChecks(): void {
 
 /** 冒烟入口（main.ts node 分支调用）。 */
 export async function runPersonaSmoke(): Promise<void> {
-    console.info('=== persona 全任务引擎/纯函数/api 形状/端到端/审稿回合＋目录漂移告警/互斥/写回渲染机判 ===');
+    console.info('=== persona 全任务引擎/纯函数/api 形状/端到端/目录漂移告警/互斥/写回渲染机判 ===');
     runPromptsChecks();
     runPersonaAssemblyChecks();
     await runPersonaAssemblyDumpChecks();
@@ -2535,7 +2088,7 @@ export async function runPersonaSmoke(): Promise<void> {
     await runGenerationTimeoutChecks();
     await runPersonaE2EChecks();
     await runStoreChecks();
-    await runPersonaReviewChecks();
+    await runCatalogDriftChecks();
     runHostLiveBindingChecks();
     await runPersonaWriteBackChecks();
     runShellHookChecks();
@@ -2544,5 +2097,5 @@ export async function runPersonaSmoke(): Promise<void> {
         process.exitCode = 1;
         return;
     }
-    console.info('[persona-smoke] OK：全任务提示词引擎（Record 全键＋choice 17 模块红线/旧数组整键重建默认＋warn/两套 persona 默认/dump 按任务）、锚点目录与提示词的形状契约与跨源接线（策展清单行形·块名——叶名串；N 叶；/回退骨架行形/归属对两端落真实叶/条件叶成文位置·不占声明叶数·不进回退骨架/策展指令交代条件叶例外/definition 非空率 100%/机制挂载段在场/要求 6 归属处落真实键/归属优先级表整段＝catalog 渲染/叶边界段宏位/静态成文一叶一行·行首落真实块/排除半句跨叶互指落真实键/无「不装」半句的叶 0——提示词措辞面归 diff 评审不进机器锁）、yaml 纯函数（分块/围栏·起手词补回判据行形态化——目录现值首叶行正例与散言反例）＋档案叶级解析（叶层缩进取块内首叶·字段内联首叶/1 空格缩进叶不丢·单块与零叶档案按分类码报不可判定/宿主错误正文凑够两块形状闸放行·裸列表项与无主续行进无主行·未识别块与未识别叶分开计）＋确定性判据（列表承载叶与空值叶与契约占位排除/literal 必命中含靠标点表才成立的一对/反转版与语义改写零命中为预期/未识别块叶 0/归一两段分工机判·标点表逐条）、api 客户端形状（请求体两档/SSE 帧状态机/流内上游错误帧真实事故样本/error:null 反向守门/非流式错误帧）、端到端三段链（统一端点请求形状/curator→personaGen 引擎管线/流内错误帧去 prefill 重试＋轮内即学即用＋生成链不反写设置域/学习经组合根写穿设置域/已标记端点起手词摘除/重试仍失败不落标记＋错误 toast 在场/结果落地·策展回退可见——curator 拒答回退内置骨架·标记置位·三段照发）、审稿回合（任务头字面＝[任务：审稿并修订]/判据层零命中仍无条件发出三段且末段认得出审稿指令/指令并进 messages 并携带整份档案＋末条是 user 审稿指令且全请求零 assistant 模型轮（审稿轮不带起手词）/审稿轮 400 不触发去起手词重试·三段共 3 次请求·落降级态并保留首轮档案/整份修订落档·改后档案逐字＝只换真变叶的那一份·简报按块·叶点名真变叶/皮毛漂移还原·未涉重叶的归一同值变体不落档/多行列表叶修订·模型行区间整段移植＋缩进按两侧行首空白差值平移/响应为空降级·结果框仍是首轮内容·不弹错误/store 路径结果框是审稿后的那一份·修订后档案逐字在框内/审稿轮收尾抛错（非 400 族）只降级不外抛·真因带栈进运行日志/骨架漂移拒·模型删叶整轮回滚/零变化拒绝·说了要修订却零改动即回滚/新增完全同值组拒·修订撞出同值新组即回滚/空值改写拒绝·整档抄写漏值不得清空原档/无围栏整档回执落档·宽松剥围栏后仍走骨架与逐叶合并守卫/四态文案逐字·失败原因白名单恰三项·空结果框显未运行态）、目录漂移告警（warn 打在审稿轮收尾·载荷只有计数与符号名不带档案内文·机制挂载块的叶不进计数·零漂移时一条不打）、persona 组装（curator 管线/persona_gen 管线占位符全填、档案段正文零跨段引用「原则 N·要求 N·策展段」、正文「块名·叶名」全落真实键、叶边界段随本次 schema 收敛且行集＝字面量三行、整段逐字节＝收敛成文、模块开关闭环）、全量注入空桶、store 互斥与显式保存点、CHAT_CHANGED 会话感知（lastRun 清空＋开场白重置默认档）、人设写回渲染通道（建档 initPersona 恰一次＋personas/描述符双写落地/两分支各刷一次列表/覆盖选中人设刷描述框＋镜像同步/覆盖非选中人设走 setUserAvatar 静默切换且不碰描述框与镜像）、切聊天取消 in-flight 生成（互斥即刻复位＋结果不误写＋lastRun 清空/取消在运行日志落一条 persona 失败记录且无双记/切聊天落在世界书收集窗口内亦不写回旧会话 lastRun·请求不发出）、壳真钩子（人设 tab 描述符注册 onActivate 且只刷宿主派生快照·编辑现场不动）、覆盖直写（宿主正文与结果框不同也不问·写通道恰一次·成功 toast 恰一条）');
+    console.info('[persona-smoke] OK：全任务提示词引擎（Record 全键＋choice 17 模块红线/旧数组整键重建默认＋warn/两套 persona 默认/dump 按任务）、锚点目录与提示词的形状契约与跨源接线（策展清单行形·块名——叶名串；N 叶；/回退骨架行形/归属对两端落真实叶/条件叶成文位置·不占声明叶数·不进回退骨架/策展指令交代条件叶例外/definition 非空率 100%/机制挂载段在场/要求 6 归属处落真实键/归属优先级表整段＝catalog 渲染/叶边界段宏位/静态成文一叶一行·行首落真实块/排除半句跨叶互指落真实键/无「不装」半句的叶 0——提示词措辞面归 diff 评审不进机器锁）、yaml 纯函数（分块/围栏·起手词补回判据行形态化——目录现值首叶行正例与散言反例）＋档案叶级解析（叶层缩进取块内首叶·字段内联首叶/1 空格缩进叶不丢·裸列表项与无主续行进无主行·未识别块与未识别叶分开计）＋目录对照判据（REDUNDANCY_SAMPLE 未识别块叶 0/漂移叶口径只收目录内块写出的目录外叶——机制挂载块与无主行都不算）、api 客户端形状（请求体两档/SSE 帧状态机/流内上游错误帧真实事故样本/error:null 反向守门/非流式错误帧）、端到端两段链（统一端点请求形状/curator→personaGen 引擎管线/流内错误帧去 prefill 重试＋轮内即学即用＋生成链不反写设置域/学习经组合根写穿设置域/已标记端点起手词摘除/重试仍失败不落标记＋错误 toast 在场/结果落地·策展回退可见——curator 拒答回退内置骨架·标记置位·两段照发）、目录漂移告警（warn 打在档案段收尾·两段实发后恰一条·载荷只有计数与符号名不带档案内文·机制挂载块的叶不进计数·零漂移时一条不打）、persona 组装（curator 管线/persona_gen 管线占位符全填、档案段正文零跨段引用「原则 N·要求 N·策展段」、正文「块名·叶名」全落真实键、叶边界段随本次 schema 收敛且行集＝字面量三行、整段逐字节＝收敛成文、模块开关闭环）、全量注入空桶、store 互斥与显式保存点、CHAT_CHANGED 会话感知（lastRun 清空＋开场白重置默认档）、人设写回渲染通道（建档 initPersona 恰一次＋personas/描述符双写落地/两分支各刷一次列表/覆盖选中人设刷描述框＋镜像同步/覆盖非选中人设走 setUserAvatar 静默切换且不碰描述框与镜像）、切聊天取消 in-flight 生成（互斥即刻复位＋结果不误写＋lastRun 清空/取消在运行日志落一条 persona 失败记录且无双记/切聊天落在世界书收集窗口内亦不写回旧会话 lastRun·请求不发出）、壳真钩子（人设 tab 描述符注册 onActivate 且只刷宿主派生快照·编辑现场不动）、覆盖直写（宿主正文与结果框不同也不问·写通道恰一次·成功 toast 恰一条）');
 }

@@ -203,21 +203,9 @@ function behaviorBlockList(): string {
 
 /**
  * 生成契约要求 4 点名的偷懒占位词（成文进「」名单的那几个）。
- *
- * 单一真相源：要求 4 的正文由它插值成文，判据层（persona/redundancy.ts 的
- * 「没有内容」排除）从它派生的 PROFILE_PLACEHOLDER_VALUES 取——两边各抄一份时，
- * 契约新增一个占位词只会改到提示词那一侧，判据层照旧把两个都写「待定」的叶判成
- * 一对完全同值，而那个判据命中就驱动直改。
+ * 要求 4 的正文由它插值成文（单一真相源）。
  */
 const PLACEHOLDER_WORDS: ReadonlyArray<string> = ['未知', 'unknown', 'N/A', '待定', 'TBD', '暂无'];
-
-/**
- * 判据层的「没有内容」词表＝占位词 ＋ 同一句里另被禁的 \`null\`。
- *
- * 空串与裸 \`-\` 不进这张表：前者是空、后者是列表记号，它们在判据层各有自己的
- * 形态判定，混进词表会让「形态」与「用词」两件事互相掩护。
- */
-export const PROFILE_PLACEHOLDER_VALUES: ReadonlyArray<string> = [...PLACEHOLDER_WORDS, 'null'];
 
 /** 人设填充指令的任务头（首行标记；机判用途见 PERSONA_CURATOR_TASK_HEAD）。 */
 export const PERSONA_GEN_TASK_HEAD = '[任务：生成用户人设]';

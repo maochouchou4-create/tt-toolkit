@@ -9,9 +9,9 @@
  *   - **策展段那一路**（模型原始产出 → 策展骨架）：`parseYamlToBlocks` 切块 ＋
  *     `isSchemaSkeleton` 形状校验，两者共用 `isTopLevelKeyLine`（本文件上半，
  *     缩进 ≤1 算块界）。见该函数头注。
- *   - **档案段那一路**（已填满的档案 → 判据层的叶级输入）：`scanProfileLeaves`
- *     ＋ `checkProfileShape`（本文件下半「档案叶级解析与形状校验」段，缩进 0
- *     算块界、其余都是叶）。见该段头注。
+ *   - **档案段那一路**（已填满的档案 → 目录对照体检的叶级输入）：
+ *     `scanProfileLeaves`（本文件下半「档案叶级解析」段，缩进 0 算块界、
+ *     其余都是叶）。见该段头注。
  * 分家的理由、输入差异与取舍写在下半段那段头注里；改任何一条之前先读它。
  */
 
@@ -220,7 +220,7 @@ export function isSchemaSkeleton(text: unknown): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// 档案段（已填满的档案）的叶级解析与形状校验——判据层的输入层
+// 档案段（已填满的档案）的叶级解析——目录对照体检的输入层
 // ---------------------------------------------------------------------------
 
 /**
@@ -228,9 +228,9 @@ export function isSchemaSkeleton(text: unknown): boolean {
  * 形状不同，块界定义也必须不同**，共用一条定义必然让其中一个失效。
  *   - parseYamlToBlocks 服务「切块」：模型原始产出与策展段骨架都在里面，缩进
  *     ≤1 一律按块界处理（模型常用 1 空格缩进子键，按块界可把骨架摊平）。
- *   - 本模块服务「判据」：档案段产出是填好的档案，叶必须逐个取到。沿用 ≤1 的
+ *   - 本模块服务目录对照：档案段产出是填好的档案，叶必须逐个取到。沿用 ≤1 的
  *     块界，1 空格缩进的叶会被读成顶层块、原来那个块变成零叶，而「零叶」与
- *     「确实没重复」在数据上不可区分——那是静默全绿。
+ *     「确实没漂移」在数据上不可区分——那是静默全绿。
  *
  * 本模块自持的块界定义：**缩进 0 是块，其余缩进都是块内的叶**；比当前叶更深的
  * 键行算该叶的续行（模板叶块的状态三键结构），与 definitionRowKeysFromSchema
@@ -242,38 +242,7 @@ export function isSchemaSkeleton(text: unknown): boolean {
  * 骨架判据、叶就是两格缩进，此时两者一致；档案段宁可宽松读也不要零叶。
  */
 
-/** 档案叶值形态：scalar＝标量（首行内联或缩进续行）；list＝值由 '- ' 项承载。 */
-export type ProfileLeafForm = 'scalar' | 'list';
-
-export interface ProfileLeafRow {
-    block: string;
-    leaf: string;
-    /** 未归一的原始值（首行内联 ＋ 续行，以 \n 连接）。 */
-    value: string;
-    form: ProfileLeafForm;
-    /**
-     * 该叶在 `splitProfileLines` 结果里的行号跨度（0 基，含首行含末行）。
-     *
-     * 消费方：按「块·叶」精确修订那一轮审稿（整叶替换＝替换 [lineStart,
-     * lineEnd] 这段行，而不是全档正则替换——正则替不掉缩进与列位，替了就把
-     * 档案排版改掉）。
-     */
-    lineStart: number;
-    lineEnd: number;
-    /**
-     * 值在 `lines[lineStart]` 里的起始下标（0 基）。
-     *
-     * 为什么给偏移而不是给「键前缀文本」：同一叶在档案里有两种行形态（缩进
-     * 叶行 `  姓名: 阿槐`，块首行内联首叶 `基本信息:姓名: 阿槐`），两者的
-     * 前缀逐字不同，而替换要保留的恰恰是前缀本身——偏移对两种形态同构。
-     */
-    valueStart: number;
-}
-
 export interface ProfileScan {
-    /** 顶层块名，按出现顺序。 */
-    blocks: ReadonlyArray<string>;
-    leaves: ReadonlyArray<ProfileLeafRow>;
     /** 顶层块行的键名（裸块名），按出现顺序。 */
     blockKeys: ReadonlyArray<string>;
     /** 叶行的限定名「块·叶」，按出现顺序（模板叶块里模型自造的叶名照样进来）。 */
@@ -285,23 +254,6 @@ export interface ProfileScan {
      * 带出来，判据层决定它算不算「未识别叶」（它是内容，没被任何叶认领）。
      */
     orphanLines: ReadonlyArray<string>;
-}
-
-/**
- * 不可判定的机器分类码。
- *
- * **消费方一律按 code 分支，不许拿人读文案做分类**：文案一改，按
- * `includes('单块档案·不可判定')` 判形态的消费方就静默失效，而失效方向是
- * 「把不可判定当没重复」——那正是本层最危险的谎。
- */
-export type ProfileUndecidableCode = 'EMPTY' | 'SINGLE_BLOCK' | 'NO_LEAVES';
-
-export interface ProfileShape {
-    ok: boolean;
-    /** 不可判定的分类码（ok 时为 null）。 */
-    code: ProfileUndecidableCode | null;
-    topLevelBlocks: number;
-    leafCount: number;
 }
 
 /**
@@ -338,121 +290,70 @@ function normalizeIndent(line: string): string {
     return line.replace(/^\t+/, tabs => '  '.repeat(tabs.length));
 }
 
-/**
- * 值在该行里的起始下标（审稿轮的整叶替换靠它保留键前缀逐字）。
- *
- * 两个键正则都是「从键一路匹配到行尾」，`match[0].length` 量的是**整行剩余
- * 部分**的长度，不是「键 ＋ 冒号」的长度：直接拿它当值起点，改写会落在原值
- * 之后（新值被追加到旧值尾部），而两道改后校验照样绿——叶名清单没变，也没
- * 制造新的完全同值组，只有档案内容错了。所以值起点＝行首偏移＋（匹配长度
- * －值自身长度）。`value` 必须传**未 trim 的捕获组**：它就是 `match[0]` 的
- * 尾巴，减它的长度才等于它在行内的起点。
- */
-function valueStartIn(indent: number, matched: RegExpMatchArray, value: string): number {
-    return indent + matched[0].length - value.length;
-}
-
-/**
- * 档案正文的行切分（**档案段那一路的唯一定义**，本文件下半段的扫描器与
- * 审稿轮的行级修订共用它）。
- *
- * 三件事在这里定死，各消费方不再各做一遍：剥围栏、制表符折算、按物理行切。
- * 改写那一轮要按 `ProfileLeafRow.lineStart/lineEnd/valueStart` 定位回原行，
- * 行数组与扫描器看到的那一份必须逐行相同——不同源时「行号」是个没有定义
- * 的数字，替换会落在别的行上，而档案看上去仍然「是一份档案」。
- */
-export function splitProfileLines(text: unknown): string[] {
+/** 档案正文的行切分（扫描器的前置）：剥围栏、制表符折算、按物理行切。 */
+function splitProfileLines(text: unknown): string[] {
     if (typeof text !== 'string') return [];
     const clean = stripFence(text);
     return clean === '' ? [] : clean.split('\n').map(normalizeIndent);
 }
 
 /**
- * 档案的叶级扫描：逐行取块与叶，并按「块行／叶行／无主行」三路带出键名清单
+ * 档案的叶级扫描：逐行取块与叶，按「块名清单／叶键清单／无主行」三路带出
  * （哪一路算未识别由消费方对目录求差集决定——本层不认目录，它是纯语法层，
  * 目录改名不该让解析层跟着动）。
  *
  * 四个形态的读法写在这里，判据层不得另立一套：
  *   - 块首行的内联值（实测形态「基本信息:姓名: 测试」）：同一个冒号里先块名
- *     后叶名。该叶与它后面各缩进叶同属块的子键层，故开完即收——只认缩进的话
+ *     后叶名。该叶与它后面各缩进叶同属块的子键层——只认缩进的话
  *     首叶被静默丢掉，而档案段 prefill 接写的形态恰好总是这样。
  *   - 比**块内首个叶行**更深的键行：并进当前叶的值（模板叶块的状态三键），
  *     不开新叶。基准取首叶而不取上一个叶：同一块里叶缩进一深一浅时（模型常
  *     见先 4 空格后 2 空格），拿上一个叶当基准会把后一个 4 空格叶吞进 2 空格子
- *     叶的值里——既不进叶也不进未识别，静默全绿。切块时重置基准。
- *   - '- ' 开头：并进当前叶并把值形态改判为 list（值不由单个字符串承载，
- *     「同值」无从谈起；判据层据此排除，见 ProfileLeafRow.form）。没有开着的
- *     叶可并时它是裸列表项，进无主行。
+ *     叶的位置——既不进叶键也不进未识别，静默全绿。换块时重置基准。
+ *   - '- ' 开头：并进开着的叶（该叶的值由 '- ' 项承载）。
+ *     没有开着的叶可并时它是裸列表项，进无主行。
  *   - 顶格非键行（散文、围栏残渣）不建任何键；缩进的非键行没有叶可并时同样
  *     进无主行。
  */
 function scan(text: unknown): ProfileScan | null {
     const lines = splitProfileLines(text);
     if (lines.length === 0) return null;
-    const blocks: string[] = [];
     const blockKeys: string[] = [];
     const leafKeys: string[] = [];
     const orphanLines: string[] = [];
-    const leaves: ProfileLeafRow[] = [];
     let currentBlock = '';
-    let openLeaf: ProfileLeafRow | null = null;
+    /** 是否有开着的叶：'- ' 项与更深的续行并进它，而不是进无主行。 */
+    let openLeaf = false;
     /** 该块的叶层基准＝块内首个叶行的缩进；换块即重置。 */
     let leafLayerIndent = -1;
 
-    for (let index = 0; index < lines.length; index++) {
-        const line = lines[index];
+    for (const line of lines) {
         const body = line.trim();
         if (body === '') continue;
         const indent = line.search(/\S|$/);
 
         if (body.startsWith('-')) {
-            if (openLeaf) {
-                openLeaf.form = 'list';
-                openLeaf.value = openLeaf.value === '' ? body : `${openLeaf.value}\n${body}`;
-                openLeaf.lineEnd = index;
-            } else {
-                orphanLines.push(body);
-            }
+            if (!openLeaf) orphanLines.push(body);
             continue;
         }
 
         const key = indent === 0 ? body.match(PROFILE_BLOCK_SPLIT_RE) : body.match(PROFILE_KEY_RE);
         if (!key) {
             // 非键行：缩进的算当前叶的续行（无叶可并时进无主行），顶格的不建任何键
-            if (indent > 0) {
-                if (openLeaf) {
-                    openLeaf.value = openLeaf.value === '' ? body : `${openLeaf.value}\n${body}`;
-                    openLeaf.lineEnd = index;
-                } else {
-                    orphanLines.push(body);
-                }
-            }
+            if (indent > 0 && !openLeaf) orphanLines.push(body);
             continue;
         }
 
         const name = key[1].trim();
         const rawRest = key[2] ?? '';
-        const rest = rawRest.trim();
         if (indent === 0) {
-            openLeaf = null;
+            openLeaf = false;
             leafLayerIndent = -1;
             currentBlock = name;
-            blocks.push(name);
             blockKeys.push(name);
             const inline = rawRest.match(PROFILE_KEY_RE);
             if (inline) {
-                const leaf = inline[1].trim();
-                leafKeys.push(`${name}·${leaf}`);
-                leaves.push({
-                    block: name,
-                    leaf,
-                    value: (inline[2] ?? '').trim(),
-                    form: 'scalar',
-                    lineStart: index,
-                    lineEnd: index,
-                    // 块名与内联首叶之间的偏移：(行内块后缀起点) + (内联值起点)
-                    valueStart: valueStartIn(indent + (body.length - rawRest.length), inline, inline[2] ?? ''),
-                });
+                leafKeys.push(`${name}·${inline[1].trim()}`);
             }
             continue;
         }
@@ -461,70 +362,23 @@ function scan(text: unknown): ProfileScan | null {
             orphanLines.push(body);
             continue;
         }
-        if (openLeaf && indent > leafLayerIndent) {
-            openLeaf.value = openLeaf.value === '' ? body : `${openLeaf.value}\n${body}`;
-            openLeaf.lineEnd = index;
-            continue;
-        }
+        // 比叶层基准更深的键行是当前叶的续行（不算新叶键）
+        if (openLeaf && indent > leafLayerIndent) continue;
         if (leafLayerIndent < 0) leafLayerIndent = indent;
-        openLeaf = {
-            block: currentBlock,
-            leaf: name,
-            value: rest,
-            form: 'scalar',
-            lineStart: index,
-            lineEnd: index,
-            // 键前缀（缩进与叶名与冒号与其后的空白）逐字保留，值从其后开始
-            valueStart: valueStartIn(indent, key, rawRest),
-        };
+        openLeaf = true;
         leafKeys.push(`${currentBlock}·${name}`);
-        leaves.push(openLeaf);
     }
-    return { blocks, leaves, blockKeys, leafKeys, orphanLines };
-}
-
-/** 形状判定的共用实现（ok 与 code 出自同一处，不许各写一份判定）。 */
-export function shapeOfScan(result: ProfileScan | null): ProfileShape {
-    if (!result) return { ok: false, code: 'EMPTY', topLevelBlocks: 0, leafCount: 0 };
-    const counts = { topLevelBlocks: result.blocks.length, leafCount: result.leaves.length };
-    if (counts.topLevelBlocks < 2) return { ok: false, code: 'SINGLE_BLOCK', ...counts };
-    if (counts.leafCount === 0) return { ok: false, code: 'NO_LEAVES', ...counts };
-    return { ok: true, code: null, ...counts };
-}
-
-/**
- * 档案段入口侧的形状校验：这份文本能不能进叶级判定。
- *
- * **档案段此前从不跑任何形状校验**（isSchemaSkeleton 只服务策展段），而叶层
- * 判定的规则都建立在「这是一份填好的档案」之上——前提不成立时报出来的零命中
- * 与「确实没有重复」不可区分。入口侧先过这一道，叶层判定才有资格开口。
- *
- * 三条不成立的形态各带一个分类码：
- *   - EMPTY（空串/非字符串/剥完围栏没内容）；
- *   - SINGLE_BLOCK（顶层块 <2）——单块形态会踩「单顶层键整块去缩进」的修复分支，
- *     该分支丢掉顶层键并把它的子键提升成顶层块，在档案上就是「块名被吃掉、叶挂
- *     到了块外」；
- *   - NO_LEAVES（零叶）——宿主错误正文（「请求地址: https://…」这类整行键）与
- *     块界塌陷后的档案都落在这里。
- *
- * 形状闸只看得见块数与叶数，所以它必然放过「两个顶层块各挂一叶」的宿主错误
- * 正文。**该形态目前无守卫**：不抛错的目录对照体检只收「目录内块里写出的
- * 目录外叶」（catalogDriftLeaves），两块整块在目录外的错误正文落在它的口径
- * 之外恒不触发。这是取舍不是漏写——语义判据面（analyzeRedundancy）
- * 随死码退役是有意决策，形状层不因少一个判据面就自行加码。
- */
-export function checkProfileShape(text: unknown): ProfileShape {
-    return shapeOfScan(scan(text));
+    return { blockKeys, leafKeys, orphanLines };
 }
 
 /**
  * 叶级解析：**只如实报告扫到了什么，不判断这份文本可不可用**。
  *
- * 扫描器不抛错：`checkProfileShape` 已经是不抛错的形状视图，扫描器再抛一次
- * 就是同一道闸写两遍；而扫描器的正当用法恰恰包含「明知它形状不对、就是要看
- * 它扫出了什么」（回归用例里全是单块、半截、畸形文本）。判断「这份文本能不能
- * 用」是形状闸与诊断层的职责，不是扫描器的。
+ * 扫描器不抛错：挂生成链收尾的目录对照体检（analyzeCatalogDrift）同样不抛
+ * ——让一份「这不是档案」的输入把解析变成错误，等于让体检在最需要说话的
+ * 时候闭嘴。扫描器的正当用法恰恰包含「明知它形状不对、就是要看它扫出了什么」
+ * （回归用例里全是单块、半截、畸形文本）。
  */
 export function scanProfileLeaves(text: unknown): ProfileScan {
-    return scan(text) ?? { blocks: [], leaves: [], blockKeys: [], leafKeys: [], orphanLines: [] };
+    return scan(text) ?? { blockKeys: [], leafKeys: [], orphanLines: [] };
 }

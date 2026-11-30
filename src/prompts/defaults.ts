@@ -27,7 +27,6 @@ import type { PromptConfig, TaskKey } from './types';
 export {
     PERSONA_CURATOR_TASK_HEAD,
     PERSONA_GEN_TASK_HEAD,
-    PROFILE_PLACEHOLDER_VALUES,
 } from './default-texts';
 
 /**
