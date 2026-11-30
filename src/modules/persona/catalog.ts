@@ -88,7 +88,6 @@ export const PERSONA_BLOCK_CATALOG: ReadonlyArray<CatalogBlock> = [
         tier: 'almost',
         leaves: [
             { name: '身份定位', definition: '一句话身份——他是谁、在哪个世界、站在什么位置（如「十二岁储君，母后被囚后由他代理朝政」）。不装：家谱全录、组织架构、世界书已载的世界规则。', skeleton: true },
-            { name: '别名与名号', definition: '绰号、代号、尊称、自称——一顶多的叫法清单。不装：只对某个特定人物用的专属叫法（归「既有关系·专属称谓」）、只出现一次的临时称呼。', skeleton: true },
         ],
     },
     {
@@ -114,8 +113,7 @@ export const PERSONA_BLOCK_CATALOG: ReadonlyArray<CatalogBlock> = [
         tier: 'almost',
         behavior: true,
         leaves: [
-            { name: '口头禅与语气词', definition: '高频口头禅、语气词、口吃结巴——听得见的语言记号。不装：只出现一次的台词、书面语描述。', skeleton: true },
-            { name: '说话方式', definition: '怎么说话——语速、句长、敬语或糙话、对谁省话对谁话痨（行为向标签）。不装：嗓音音色（归「外貌·辨识标记」）、情境台词。', skeleton: true },
+            { name: '说话方式', definition: '怎么说话——语速、句长、敬语或糙话、对谁省话对谁话痨（行为向标签）。不装：嗓音音色（归「外貌·辨识标记」）、情境台词、口头禅与语气词的罗列。', skeleton: true },
         ],
     },
     {
@@ -123,9 +121,7 @@ export const PERSONA_BLOCK_CATALOG: ReadonlyArray<CatalogBlock> = [
         tier: 'common',
         behavior: true,
         leaves: [
-            { name: '绝不做的事', definition: '他自己绝不会去做的——无论代价。不装：人人都不会做的法律常识、与「行为禁区」同素材的换皮复述。', skeleton: true },
-            { name: '行为禁区', definition: '别人对他做不得的——踩线即翻脸或冷掉。不装：与「绝不做的事」同素材复述。', skeleton: true },
-            { name: '禁触话题', definition: '一提就僵、就炸、就岔开的话题清单。不装：可从「核心矛盾」直接推出的泛化敏感。', skeleton: true },
+            { name: '红线', definition: '碰了就翻脸或冷掉的事——自己绝不做的、别人对他做不得的、一提就僵的话题，每条自带方向（绝不…／不许…／一提…就…）。不装：人人都不会做的法律常识、可从「核心矛盾」直接推出的泛化敏感。', skeleton: true },
         ],
     },
     {
@@ -161,7 +157,7 @@ export const PERSONA_BLOCK_CATALOG: ReadonlyArray<CatalogBlock> = [
         tier: 'conditional',
         when: '素材含与开场人物的既有关系时',
         leaves: [
-            { name: '专属称谓', definition: '他对特定在场人物的专属叫法＋对方是谁。不装：对任何人都通用的叫法（归「基本信息·别名与名号」）。' },
+            { name: '专属称谓', definition: '他对特定在场人物的专属叫法＋对方是谁。不装：对任何人都通用的叫法。' },
             { name: '相处基调', definition: '与该人物之间的历史默契、未说破的事、相处惯性。不装：对方人物的背景，那些归世界书。' },
         ],
     },
@@ -174,12 +170,11 @@ export const PERSONA_BLOCK_CATALOG: ReadonlyArray<CatalogBlock> = [
  * 各抄一份就会在改名后各判各的。
  *
  * 收窄依据：归属对只收「两端叶都存活、且叶定义互相点名」的混淆面。旧表
- * 十对里七对的一端随锚点目录退役；现存的混淆面只有四组——底线三分同素材、
- * 称谓两档、外貌两叶、目标动机两叶（后两对的叶定义互相点名）。
+ * 十对里七对的一端随锚点目录退役；现存的混淆面只有两组——外貌两叶、
+ * 目标动机两叶（两对的叶定义互相点名）。底线雷区已收成一叶、别名叶已删，
+ * 原「底线三分」「称谓两档」两组随之消失。
  */
 export const OWNERSHIP_PAIRS: ReadonlyArray<readonly [string, string]> = [
-    ['底线雷区·绝不做的事', '底线雷区·行为禁区'],
-    ['既有关系·专属称谓', '基本信息·别名与名号'],
     ['外貌·整体印象', '外貌·辨识标记'],
     ['目标动机·外部义务', '目标动机·深层需要'],
 ];
