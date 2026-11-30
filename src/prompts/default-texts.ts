@@ -121,7 +121,7 @@ export const CHOICE_TASK_INSTRUCTION_TEXT = '请根据以上设定——尤其 <
  * 策展指令的任务头（首行标记）。
  *
  * 抽出常量而不是留在模板首行：它是「这一条消息是策展轮」的机判依据（冒烟的
- * SSE 桩按末条 user 消息的首行分派三段回执），写在两处时改了模板不必记得回来
+ * SSE 桩按末条 user 消息的首行分派两段回执），写在两处时改了模板不必记得回来
  * 改桩——而漏改的后果是桩认不出段、与被测行为无关地炸。
  */
 export const PERSONA_CURATOR_TASK_HEAD = '[任务：策展人设 schema]';

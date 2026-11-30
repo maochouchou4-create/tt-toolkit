@@ -40,7 +40,7 @@ const SCHEMA_KEY_LINE_RE = /^\s*([^\s\-:，。！？；、,.!?;…“”‘’"'
  * （isSchemaSkeleton）与 prefill 补回判据（generation-wrap 的
  * resumesPrefillHead）共用——两处判的是同一件事「这一行是 YAML 键行还是
  * 散文」，口径必须同源：补回侧宽一档会把散言前导误黏上起手词，严一档
- * 会把真实叶行漏掉（首块头静默丢失、首块叶逃出审稿轮的叶级守卫）。
+ * 会把真实叶行漏掉（首块头静默丢失、首块叶起首的正文没有头可接）。
  */
 export function isStrictKeyLine(line: string): boolean {
     return SCHEMA_KEY_LINE_RE.test(line);
@@ -76,7 +76,7 @@ function stripFence(text: string): string {
  * 职责内。
  *
  * **不是全文件的唯一定义**：档案段那一路（`scanProfileLeaves`，见本文件下半
- * 「档案叶级解析与形状校验」段的块界说明）面对的是另一类输入、另一份契约，
+ * 「档案段（已填满的档案）的叶级解析」段的块界说明）面对的是另一类输入、另一份契约，
  * 自带另一条块界定义（缩进 0 ＝ 块，其余缩进都是叶），**不调用本函数**。
  * 两条定义的分歧只在畸形输入上显形：策展产出过了骨架判据、叶就是两格缩进，
  * 此时两条定义一致；而档案段宁可宽松读也不要零叶。理由与取舍写在那边，

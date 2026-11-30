@@ -70,7 +70,7 @@ export interface RequestOnceParams {
      * 只会逼调用点补一个空函数）。
      */
     onPrefillRetry?: () => void;
-    /** 外部取消信号（整条三段链共用一个；段内超时与它汇入同一 abort 通道）。 */
+    /** 外部取消信号（整条人设链共用一个；段内超时与它汇入同一 abort 通道）。 */
     signal?: AbortSignal;
 }
 

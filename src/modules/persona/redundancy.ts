@@ -18,15 +18,6 @@ import { catalogKeySet, type CatalogBlock } from '@/modules/persona/catalog';
 import { scanProfileLeaves, type ProfileScan } from './yaml';
 
 /**
- * 叶键是否在目录里：精确命中，或落在某个模板叶块的「块名·」前缀哨兵下
- * （哨兵契约见 catalog.ts 的 catalogKeySet）。
- */
-function isRecognizedLeafKey(keys: ReadonlySet<string>, openEndedPrefixes: ReadonlyArray<string>, key: string): boolean {
-    if (keys.has(key)) return true;
-    return openEndedPrefixes.some(prefix => key.startsWith(prefix));
-}
-
-/**
  * 目录漂移体检的窄出口（一段档案文本 → 三个计数）。
  *
  * **永不抛**：它是挂在生成链收尾的体检告警，诊断不参与成败。窄在这里指只算
@@ -58,9 +49,8 @@ interface CatalogDriftScan {
  */
 function scanCatalogDrift(scan: ProfileScan, knownKeysCatalog?: ReadonlyArray<CatalogBlock>): CatalogDriftScan {
     const keys = catalogKeySet(knownKeysCatalog);
-    const openEndedPrefixes = [...keys].filter(key => key.endsWith('·'));
     const unrecognizedBlocks = scan.blockKeys.filter(block => !keys.has(block));
-    const unrecognizedLeaves = scan.leafKeys.filter(key => !isRecognizedLeafKey(keys, openEndedPrefixes, key));
+    const unrecognizedLeaves = scan.leafKeys.filter(key => !keys.has(key));
     const inCatalogBlocks = new Set(scan.blockKeys.filter(block => keys.has(block)));
     return {
         unrecognizedBlocks,

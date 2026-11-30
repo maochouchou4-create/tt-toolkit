@@ -113,11 +113,9 @@ function onGreetingChange(event: Event): void {
     min-height: 12em;
 }
 
-/* 简报行：只留行块位置（上边距与两段简报的间距），字号与弱化由 TTStatus 原语承担 */
+/* 简报行：只留行块位置（上边距；TTStatus 根元素是行内 span，块级行位归本类），
+   字号与弱化由 TTStatus 原语承担 */
 .tt-persona-brief {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--tt-sp-2);
     padding: var(--tt-sp-1) 0 0;
 }
 

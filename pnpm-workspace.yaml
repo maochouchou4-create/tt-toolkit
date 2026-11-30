@@ -1,4 +1,5 @@
-# pnpm 12 起设置迁到这里（package.json 的 pnpm 字段不再读）。
-# allowBuilds：esbuild 的 postinstall 校验二进制，不放行即 ERR_PNPM_IGNORED_BUILDS。
+# package.json 的 onlyBuiltDependencies 系被 allowBuilds 取代：pnpm 11 起静默忽略
+# （pnpm CHANGELOG：「replaced by allowBuilds in pnpm 11 and silently ignored since」），
+# 本机 pnpm 12 实测不迁则 esbuild 的 postinstall 被拦（ERR_PNPM_IGNORED_BUILDS）。
 allowBuilds:
   esbuild: true

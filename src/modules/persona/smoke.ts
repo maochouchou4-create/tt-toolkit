@@ -66,10 +66,7 @@ interface CapturedRequest {
  * 都不必动桩。判据是「首行以该段的任务头**开头**」而非整行相等：策展段与档案
  * 段的任务头独占一行。
  *
- * 判据是「首行以该段的任务头**开头**」而非整行相等：审稿指令的任务头与它的
- * 第一句写在同一行，策展段与档案段的任务头则独占一行。
- *
- * 三个任务头都从 prompts 侧 import（三段各据自己的那份真相源）：这里再抄一份
+ * 两个任务头都从 prompts 侧 import（两段各据自己的那份真相源）：这里再抄一份
  * 字面量，改了模板就会留下一处与被测行为无关的假红。
  */
 function stageOfRequest(body: CapturedRequest['body'] | undefined): 'curator' | 'personaGen' | 'unknown' {
@@ -127,7 +124,7 @@ function jsonEq(actual: unknown, expected: unknown): boolean {
 }
 
 /**
- * 全任务档案统一种子（全部指向同一服务商＋模型——端到端/审稿/互斥分区的
+ * 全任务档案统一种子（全部指向同一服务商＋模型——端到端/漂移体检/互斥分区的
  * 档案前置）。
  */
 function seedTaskProfiles(providerId: string, model: string): void {
@@ -502,8 +499,8 @@ function runPureFunctionChecks(): void {
         stripYamlFence('好的，以下是为你定制的档案：\n基本信息:\n  身份定位: 城南码头3号泊位的夜班调度', headKeyPrefill) === '好的，以下是为你定制的档案：\n基本信息:\n  身份定位: 城南码头3号泊位的夜班调度',
         `实得「${stripYamlFence('好的，以下是为你定制的档案：\n基本信息:\n  身份定位: 城南码头3号泊位的夜班调度', headKeyPrefill)}」`);
     // 目录现值形态的正例：基本信息 的首叶是「身份定位」（catalog.ts 现值），
-    // 旧判据只认「姓名」时这种续写被漏判——首块头静默丢失、首块叶逃出审稿轮的
-    // 叶级守卫。判据改认行形态（严格键行）后必须补头成功。
+    // 旧判据只认「姓名」时这种续写被漏判——首块头静默丢失、首块叶起首的正文
+    // 没有头可接。判据改认行形态（严格键行）后必须补头成功。
     check('stripYamlFence：首叶行（目录现值「身份定位」）补 prefill 再剥',
         stripYamlFence('身份定位: 城南码头3号泊位的夜班调度\n别名与名号: 街面上都叫他「阿槐」', '```yaml\n基本信息:') === '基本信息:身份定位: 城南码头3号泊位的夜班调度\n别名与名号: 街面上都叫他「阿槐」',
         `实得「${stripYamlFence('身份定位: 城南码头3号泊位的夜班调度\n别名与名号: 街面上都叫他「阿槐」', '```yaml\n基本信息:')}」`);
@@ -750,7 +747,7 @@ function runRedundancyChecks(): void {
         && orphanDrift.unrecognizedLeavesTotal === 3,
         `叶键=${JSON.stringify(orphanScan.leafKeys)} 无主行=${JSON.stringify(orphanScan.orphanLines)} 未识别块=${orphanDrift.mechanismBlocksOutsideCatalog} 未识别叶=${orphanDrift.unrecognizedLeavesTotal}`);
 
-    // catalogDriftLeaves＝「目录里这块有、模型多写了一叶」，是审稿轮收尾那条
+    // catalogDriftLeaves＝「目录里这块有、模型多写了一叶」，是档案段收尾那条
     // 目录漂移 warn 的触发口径。差集两头各钉一条：机制挂载块的叶**不进**（口径
     // 若含它，每份挂机制块的正常档案都喊漂移，告警随即失效）；目录内块多写的
     // 叶**进**，而无主行不算（它不是某个叶的漂移，是模型手滑）。

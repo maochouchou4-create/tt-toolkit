@@ -270,7 +270,8 @@ export async function runGeneration(config: RunGenerationConfig): Promise<Genera
     const genSources: PersonaAssemblySources = { ...baseSources, curatedSchema: wrappedTags };
     const assembled = assemblePersonaMessages('persona_gen', genSources);
 
-    // 档案段起手词从策展 schema 首键派生（curateSchema fail-soft 回退默认模板，恒非空）
+    // AI 调用 2：按 Schema 填充档案。起手词从策展 schema 首键派生
+    // （curateSchema fail-soft 回退默认模板，恒非空）。
     const profilePrefill = prefillFor(profilePrefillFor(schemaForGen));
     const raw = await requestOnce({
         config,
