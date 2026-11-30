@@ -43,9 +43,9 @@ interface CatalogDriftScan {
 /**
  * 目录对照扫描（私有；不抛错）。
  *
- * 「要查的那一类」＝未识别叶里、其所在块在目录内的那些：机制挂载块整块在目录外是
- * 正常形态（`unrecognizedBlocks` 那条注释写明「永远不必补叶」），把它算进来等于
- * 每份挂机制块的正常档案都喊一次漂移。
+ * 「要查的那一类」＝未识别叶里、其所在块在目录内的那些：机制挂载块整块在目录外
+ * 是正常形态（永远不必补叶，只作上下文计数），把它算进来等于每份挂机制块的
+ * 正常档案都喊一次漂移。
  */
 function scanCatalogDrift(scan: ProfileScan, knownKeysCatalog?: ReadonlyArray<CatalogBlock>): CatalogDriftScan {
     const keys = catalogKeySet(knownKeysCatalog);

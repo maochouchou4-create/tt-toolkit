@@ -1,5 +1,6 @@
 # package.json 的 onlyBuiltDependencies 系被 allowBuilds 取代：pnpm 11 起静默忽略
-# （pnpm CHANGELOG：「replaced by allowBuilds in pnpm 11 and silently ignored since」），
-# 本机 pnpm 12 实测不迁则 esbuild 的 postinstall 被拦（ERR_PNPM_IGNORED_BUILDS）。
+# （pnpm CHANGELOG「replaced by allowBuilds in pnpm 11 and silently ignored since」；
+#  install 侧缺省只告警，报 ERR_PNPM_IGNORED_BUILDS 的是 add/update/remove 路径
+#  与开了严格档的 install）。本机实测不迁则 esbuild 的 postinstall 不获放行。
 allowBuilds:
   esbuild: true
