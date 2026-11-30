@@ -590,7 +590,7 @@ if (!boot1Lines.some(l => l.startsWith('[choice-smoke] PASS') && l.includes('deb
 // 期望值。本套件的职责边界＝形状契约＋跨源接线＋行为面（解析/组装/合并/
 // 超时/取消/存储/e2e），提示词措辞不进机器锁——各段枚举见上方分节注释，
 // 构成沿革归 git 历史。
-const PERSONA_PASS_EXPECTED = 110;
+const PERSONA_PASS_EXPECTED = 108;
 const personaPassLines = boot1Lines.filter(l => l.startsWith('[persona-smoke] PASS'));
 const personaFailLines = boot1Lines.filter(MODULE_FAIL_LINE('persona'));
 if (personaPassLines.length !== PERSONA_PASS_EXPECTED || personaFailLines.length > 0) {

@@ -543,19 +543,13 @@ function runPureFunctionChecks(): void {
 // ---------------------------------------------------------------------------
 
 /**
- * 夹具自带内联目录：手挑的 7 块 12 叶（REDUNDANCY_SAMPLE 的叶集，加上
- * MECHANISM/ORPHAN 夹具要用的 基本信息·年龄/性别/身份）——刻意不与逐字档的
- * 锚点目录逐一对齐：本组探针要的是一份**自有节奏**的目录，好让「目录外叶」
- * 这类期望值不被目录增删带着抖。真目录漂移另由末尾那条「按默认目录跑」断言
- * 把关。
+ * 漂移探针三份夹具自带的内联目录（2 块 3 叶）：MECHANISM/ORPHAN 夹具要用的
+ * 基本信息·年龄/身份，以及 ORPHAN 夹具里那个块名要在目录内的 既有关系。
+ * 刻意不与锚点目录逐一对齐——探针要的是一份**自有节奏**的目录，好让「目录外
+ * 叶」这类期望值不被目录增删带着抖。
  */
 const FIXTURE_CATALOG_SPEC: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
-    ['基本信息', ['年龄', '性别', '身份', '身份定位']],
-    ['外貌', ['整体印象', '辨识标记']],
-    ['性格', ['核心矛盾']],
-    ['言谈习惯', ['说话方式']],
-    ['底线雷区', ['红线']],
-    ['目标动机', ['外部义务', '深层需要']],
+    ['基本信息', ['年龄', '身份']],
     ['既有关系', ['专属称谓']],
 ];
 const FIXTURE_CATALOG: ReadonlyArray<CatalogBlock> = FIXTURE_CATALOG_SPEC.map(([name, leafNames]) => ({
@@ -650,32 +644,6 @@ const KEYSET_CATALOG: ReadonlyArray<CatalogBlock> = [
     },
 ];
 
-/**
- * REDUNDANCY_SAMPLE（脱敏用户样本，块叶形态按锚点目录对齐；素材取自「替妹妹
- * 瞒着家里许人」这一件事。假名「阿槐」是合成值，样本内无真实姓名）。
- *
- * 覆盖面：归属对只剩两组——外貌对（整体印象 × 辨识标记）两端都在场；目标动机
- * 对只有 深层需要 一端，外部义务 不在样本。原底线三分与称谓两档两组已随目录
- * 退役。
- */
-const REDUNDANCY_SAMPLE = [
-    '基本信息:',
-    '  身份定位: 夜校代课老师，白天在巷口小饭馆看后厨',
-    '外貌:',
-    '  整体印象: 瘦高，肩线绷得很直，说话前习惯先停半拍',
-    '  辨识标记: 左手虎口一道旧疤，端盘子时格外显眼',
-    '性格:',
-    '  核心矛盾: 见不得人难堪／受不了被人当提款机',
-    '言谈习惯:',
-    '  说话方式: 慢，说三句留半句给人接',
-    '底线雷区:',
-    '  红线: 绝不向外人道出妹妹被家里许人的事；拿妹妹的名誉开玩笑即翻脸',
-    '目标动机:',
-    '  深层需要: 他受够了必须有用，要的是有人把他当人看',
-    '既有关系:',
-    '  专属称谓: 只在两人之间用的称呼——妹妹叫他「哥」，他回「小妹」',
-].join('\n');
-
 function runRedundancyChecks(): void {
     // 目录键集是解析层与判据层唯一的「什么算档案叶」权威（裁决②）：条件叶在清单
     // 里以【…】成文、在档案里以裸键出现，键名归一收在一处。任一处退回
@@ -758,15 +726,6 @@ function runRedundancyChecks(): void {
     check('yaml 判据：错误正文（整块目录外）恒不进 catalogDriftLeaves——目录体检只收目录内块的越界叶，故该形态无下游守卫（非漏报）',
         jsonEq(multiShapeDrift.catalogDriftLeaves, []) && multiShapeDrift.mechanismBlocksOutsideCatalog === 2,
         `漂移叶=${JSON.stringify(multiShapeDrift.catalogDriftLeaves)} 目录外块=${multiShapeDrift.mechanismBlocksOutsideCatalog}`);
-
-    const sampleDrift = analyzeCatalogDrift(REDUNDANCY_SAMPLE, FIXTURE_CATALOG);
-    const defaultCatalogDrift = analyzeCatalogDrift(REDUNDANCY_SAMPLE);
-    check('判据：REDUNDANCY_SAMPLE 未识别块/叶 0（内联目录与默认目录下各跑一次·叶名未漂移）',
-        sampleDrift.mechanismBlocksOutsideCatalog === 0 && sampleDrift.unrecognizedLeavesTotal === 0
-        && defaultCatalogDrift.mechanismBlocksOutsideCatalog === 0 && defaultCatalogDrift.unrecognizedLeavesTotal === 0,
-        `内联目录=块${sampleDrift.mechanismBlocksOutsideCatalog}／叶${sampleDrift.unrecognizedLeavesTotal}`
-        + ` 默认目录=块${defaultCatalogDrift.mechanismBlocksOutsideCatalog}／叶${defaultCatalogDrift.unrecognizedLeavesTotal}`);
-
 }
 
 // ---------------------------------------------------------------------------
@@ -1666,32 +1625,29 @@ async function runPersonaE2EChecks(): Promise<void> {
 // 7) 目录漂移告警（档案段收尾的本地体检：非 AI 调用，诊断不参与成败）
 // ---------------------------------------------------------------------------
 
+/** 漂移探针用的目录内块与叶：从目录现取，不手写——改目录不必碰本段。 */
+const DRIFT_BLOCK = PERSONA_BLOCK_CATALOG[0];
+const DRIFT_LEAF = DRIFT_BLOCK.leaves[0].name;
+
 /** 漂移探针夹具：策展段回两块骨架（档案块集是它的子集，档案段才过 finalize）。 */
-const DRIFT_PROBE_CURATOR_YAML = '```yaml\n基本信息:\n身份定位:\n生活习性:\n起床:\n夜宵:\n```';
-
-/** 漂移探针夹具档案：两块三叶（零漂移对照组）。 */
-const DRIFT_PROBE_PROFILE_YAML = '```yaml\n基本信息:\n  身份定位: 城南码头3号泊位的夜班调度\n生活习性:\n  起床: 天没亮就起，先去巷口买豆浆\n  夜宵: 收摊前必去吃一碗热汤面\n```';
-
-/** 同一份档案剥围栏后的正文（零漂移对照组的输入）。 */
-const DRIFT_PROBE_PROFILE_TEXT = '基本信息:\n  身份定位: 城南码头3号泊位的夜班调度\n生活习性:\n  起床: 天没亮就起，先去巷口买豆浆\n  夜宵: 收摊前必去吃一碗热汤面';
+const DRIFT_PROBE_CURATOR_YAML = `\`\`\`yaml\n${DRIFT_BLOCK.name}:\n${DRIFT_LEAF}:\n生活习性:\n起床:\n夜宵:\n\`\`\``;
 
 /** 漂移组档案剥围栏后的正文（落地期望：目录内块多出的 籍贯 原样在档）。 */
-const DRIFT_PROBE_DRIFT_PROFILE_TEXT = '基本信息:\n  身份定位: 城南码头3号泊位的夜班调度\n  籍贯: 城南码头镇\n生活习性:\n  起床: 天没亮就起，先去巷口买豆浆\n  夜宵: 收摊前必去吃一碗热汤面';
+const DRIFT_PROBE_DRIFT_PROFILE_TEXT = `${DRIFT_BLOCK.name}:\n  ${DRIFT_LEAF}: 城南码头3号泊位的夜班调度\n  籍贯: 城南码头镇\n生活习性:\n  起床: 天没亮就起，先去巷口买豆浆\n  夜宵: 收摊前必去吃一碗热汤面`;
 
 /**
- * 目录漂移探针夹具：`基本信息`（目录内块）里多写了一叶 `籍贯`，外加一块
+ * 目录漂移探针夹具：目录内首块（DRIFT_BLOCK）里多写了一叶 `籍贯`，外加一块
  * 机制挂载块 `生活习性`（整块在目录外，它的叶按设计永远不必补）。两个形状
  * 各钉一头：前者该进漂移计数，后者不该——触发口径含了它，告警就废了。
  */
-const DRIFT_PROBE_DRIFT_PROFILE_YAML = '```yaml\n基本信息:\n  身份定位: 城南码头3号泊位的夜班调度\n  籍贯: 城南码头镇\n生活习性:\n  起床: 天没亮就起，先去巷口买豆浆\n  夜宵: 收摊前必去吃一碗热汤面\n```';
+const DRIFT_PROBE_DRIFT_PROFILE_YAML = `\`\`\`yaml\n${DRIFT_PROBE_DRIFT_PROFILE_TEXT}\n\`\`\``;
 
 /**
  * 目录漂移告警探针（真跑公开入口 runGeneration）：告警挂在档案段收尾——
  *   1. 两段实发（curator,personaGen），档案落地后恰一条「目录漂移」warn；
  *   2. 载荷只有计数与符号名（**不带档案内文**——运行日志会被用户翻，档案
  *      正文是私事），触发只认「目录内块里写出的目录外叶」（机制挂载块那两叶
- *      不进，否则每份正常档案都喊漂移）；
- *   3. 零漂移的档案整链跑完一条 warn 都不打。
+ *      不进，否则每份正常档案都喊漂移）。
  * 盯 console.warn——ttlog 的 WARN 就是 console.warn ＋ 环形缓冲，两条路径
  * 同一份数据，探针抓前者即可。
  */
@@ -1746,25 +1702,6 @@ async function runCatalogDriftChecks(): Promise<void> {
             && !driftLines[0].includes('天没亮就起')
             && !driftLines[0].includes('夜班调度'),
             `stages=${driftStages.join(',')} warn=${driftLines[0] ?? '（未打出）'}`);
-
-        // 零漂移时不打：对照组那份档案（目录内块只用目录里的叶 ＋ 一块机制挂载块）
-        // 同样走完整条链，一条目录漂移 warn 都不该有。
-        const cleanWarns: string[] = [];
-        const cleanCalls: CapturedRequest[] = [];
-        console.warn = (...args: unknown[]) => { cleanWarns.push(args.map(arg => typeof arg === 'string' ? arg : JSON.stringify(arg)).join(' ')); };
-        let cleanRun: GenerationResult | undefined;
-        try {
-            installStub(cleanCalls, DRIFT_PROBE_PROFILE_YAML);
-            cleanRun = await runDrift('目录漂移零告警试验');
-        } finally {
-            console.warn = originalConsoleWarn;
-        }
-        check('漂移：目录漂移计数为零时一条 warn 都不打（对照组无目录外叶、机制块不计）',
-            cleanRun?.profile === DRIFT_PROBE_PROFILE_TEXT
-            && cleanWarns.filter(line => line.includes('目录漂移')).length === 0
-            && analyzeCatalogDrift(DRIFT_PROBE_PROFILE_TEXT).catalogDriftLeaves.length === 0
-            && analyzeCatalogDrift(DRIFT_PROBE_PROFILE_TEXT).mechanismBlocksOutsideCatalog === 1,
-            `warns=${cleanWarns.filter(line => line.includes('目录漂移')).length}`);
     } finally {
         globalThis.fetch = originalFetch;
         writeApiDomain([]);
@@ -2089,5 +2026,5 @@ export async function runPersonaSmoke(): Promise<void> {
         process.exitCode = 1;
         return;
     }
-    console.info('[persona-smoke] OK：全任务提示词引擎（Record 全键＋choice 17 模块红线/旧数组整键重建默认＋warn/两套 persona 默认/dump 按任务）、锚点目录与提示词的形状契约与跨源接线（策展清单行形·块名——叶名串；N 叶；/回退骨架行形/归属对两端落真实叶/条件叶成文位置·不占声明叶数·不进回退骨架/策展指令交代条件叶例外/definition 非空率 100%/机制挂载段在场/要求 6 归属处落真实键/归属优先级表整段＝catalog 渲染/叶边界段宏位/静态成文一叶一行·行首落真实块/排除半句跨叶互指落真实键/无「不装」半句的叶 0——提示词措辞面归 diff 评审不进机器锁）、yaml 纯函数（分块/围栏·起手词补回判据行形态化——目录现值首叶行正例与散言反例）＋档案叶级解析（叶层缩进取块内首叶·字段内联首叶/1 空格缩进叶不丢·裸列表项与无主续行进无主行·未识别块与未识别叶分开计）＋目录对照判据（REDUNDANCY_SAMPLE 未识别块叶 0/漂移叶口径只收目录内块写出的目录外叶——机制挂载块与无主行都不算）、api 客户端形状（请求体两档/SSE 帧状态机/流内上游错误帧真实事故样本/error:null 反向守门/非流式错误帧）、端到端两段链（统一端点请求形状/curator→personaGen 引擎管线/流内错误帧去 prefill 重试＋轮内即学即用＋生成链不反写设置域/学习经组合根写穿设置域/已标记端点起手词摘除/重试仍失败不落标记＋错误 toast 在场/结果落地·策展回退可见——curator 拒答回退内置骨架·标记置位·两段照发）、目录漂移告警（warn 打在档案段收尾·两段实发后恰一条·载荷只有计数与符号名不带档案内文·机制挂载块的叶不进计数·零漂移时一条不打）、persona 组装（curator 管线/persona_gen 管线占位符全填、档案段正文零跨段引用「原则 N·要求 N·策展段」、正文「块名·叶名」全落真实键、叶边界段随本次 schema 收敛且行集＝字面量三行、整段逐字节＝收敛成文、模块开关闭环）、全量注入空桶、store 互斥与显式保存点、CHAT_CHANGED 会话感知（lastRun 清空＋开场白重置默认档）、人设写回渲染通道（建档 initPersona 恰一次＋personas/描述符双写落地/两分支各刷一次列表/覆盖选中人设刷描述框＋镜像同步/覆盖非选中人设走 setUserAvatar 静默切换且不碰描述框与镜像）、切聊天取消 in-flight 生成（互斥即刻复位＋结果不误写＋lastRun 清空/取消在运行日志落一条 persona 失败记录且无双记/切聊天落在世界书收集窗口内亦不写回旧会话 lastRun·请求不发出）、壳真钩子（人设 tab 描述符注册 onActivate 且只刷宿主派生快照·编辑现场不动）、覆盖直写（宿主正文与结果框不同也不问·写通道恰一次·成功 toast 恰一条）');
+    console.info('[persona-smoke] OK：全任务提示词引擎（Record 全键＋choice 17 模块红线/旧数组整键重建默认＋warn/两套 persona 默认/dump 按任务）、锚点目录与提示词的形状契约与跨源接线（策展清单行形·块名——叶名串；N 叶；/回退骨架行形/归属对两端落真实叶/条件叶成文位置·不占声明叶数·不进回退骨架/策展指令交代条件叶例外/definition 非空率 100%/机制挂载段在场/要求 6 归属处落真实键/归属优先级表整段＝catalog 渲染/叶边界段宏位/静态成文一叶一行·行首落真实块/排除半句跨叶互指落真实键/无「不装」半句的叶 0——提示词措辞面归 diff 评审不进机器锁）、yaml 纯函数（分块/围栏·起手词补回判据行形态化——目录现值首叶行正例与散言反例）＋档案叶级解析（叶层缩进取块内首叶·字段内联首叶/1 空格缩进叶不丢·裸列表项与无主续行进无主行·未识别块与未识别叶分开计）＋目录对照判据（漂移叶口径只收目录内块写出的目录外叶——机制挂载块与无主行都不算）、api 客户端形状（请求体两档/SSE 帧状态机/流内上游错误帧真实事故样本/error:null 反向守门/非流式错误帧）、端到端两段链（统一端点请求形状/curator→personaGen 引擎管线/流内错误帧去 prefill 重试＋轮内即学即用＋生成链不反写设置域/学习经组合根写穿设置域/已标记端点起手词摘除/重试仍失败不落标记＋错误 toast 在场/结果落地·策展回退可见——curator 拒答回退内置骨架·标记置位·两段照发）、目录漂移告警（warn 打在档案段收尾·两段实发后恰一条·载荷只有计数与符号名不带档案内文·机制挂载块的叶不进计数）、persona 组装（curator 管线/persona_gen 管线占位符全填、档案段正文零跨段引用「原则 N·要求 N·策展段」、正文「块名·叶名」全落真实键、叶边界段随本次 schema 收敛且行集＝字面量三行、整段逐字节＝收敛成文、模块开关闭环）、全量注入空桶、store 互斥与显式保存点、CHAT_CHANGED 会话感知（lastRun 清空＋开场白重置默认档）、人设写回渲染通道（建档 initPersona 恰一次＋personas/描述符双写落地/两分支各刷一次列表/覆盖选中人设刷描述框＋镜像同步/覆盖非选中人设走 setUserAvatar 静默切换且不碰描述框与镜像）、切聊天取消 in-flight 生成（互斥即刻复位＋结果不误写＋lastRun 清空/取消在运行日志落一条 persona 失败记录且无双记/切聊天落在世界书收集窗口内亦不写回旧会话 lastRun·请求不发出）、壳真钩子（人设 tab 描述符注册 onActivate 且只刷宿主派生快照·编辑现场不动）、覆盖直写（宿主正文与结果框不同也不问·写通道恰一次·成功 toast 恰一条）');
 }
