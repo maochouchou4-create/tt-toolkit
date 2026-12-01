@@ -18,14 +18,16 @@ TauriTavern（SillyTavern 的 Tauri 分支）的自维护扩展「TT 工具箱�
 ## 七道门禁（commit 前全绿）
 
 ```
-npx vue-tsc --noEmit
-npx eslint .
+pnpm exec vue-tsc --noEmit
+pnpm exec eslint .
 pnpm build
 node --check dist/index.js
 node scripts/check-imports.mjs
 node scripts/check-host-anchors.mjs
 node scripts/smoke.mjs
 ```
+
+类型/规范两门用 `pnpm exec` 不用 `npx`：npm v11 起 npx 把工具名包成 `^"vue-tsc^"` 交给 cmd，pnpm 垫片里的 `%~dp0` 被算成当前目录，报 `Cannot find module '…\repos\vue-tsc\bin\vue-tsc.js'`（npm/cli#10344，未修；npm 自家垫片不受影响，专打 pnpm 项目）。
 
 smoke 有精确计数纪律（`CHOICE_PASS_EXPECTED` 等期望值）：新增用例必须同步 bump 期望数，禁止注释跳过或放宽断言来「变绿」。
 
