@@ -481,9 +481,8 @@ function runPureFunctionChecks(): void {
     // stripYamlFence：围栏提取 + prefill 补回判定
     check('stripYamlFence：围栏内提取 trim',
         stripYamlFence('```yaml\n姓名: 测试\n```') === '姓名: 测试');
-    check('stripYamlFence：prefill 未闭合（首行是键行）补 prefill 再剥',
-        stripYamlFence('身份定位: 城南码头3号泊位的夜班调度\n整体印象: 瘦高，肩线绷得很直', '```yaml\n基本信息:') === '基本信息:身份定位: 城南码头3号泊位的夜班调度\n整体印象: 瘦高，肩线绷得很直'
-        || stripYamlFence('身份定位: 城南码头3号泊位的夜班调度\n整体印象: 瘦高，肩线绷得很直', '```yaml\n') === '身份定位: 城南码头3号泊位的夜班调度\n整体印象: 瘦高，肩线绷得很直');
+    check('stripYamlFence：prefill 未闭合且无块键时不补头、直接剥围栏',
+        stripYamlFence('身份定位: 城南码头3号泊位的夜班调度\n整体印象: 瘦高，肩线绷得很直', '```yaml\n') === '身份定位: 城南码头3号泊位的夜班调度\n整体印象: 瘦高，肩线绷得很直');
     // 首块键 ≠「基本信息」的用例：上面两条的 prefill 起手词恒为「基本信息」
     // 或空，块键判据换首块名后没有一条断言会红，而首块名将来是随目录块序
     // 变的（骨架首块＝目录第一个带骨架叶的块）。正文从 prefill 的块键本身
