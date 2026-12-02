@@ -279,6 +279,7 @@ const MODEL_FIXTURE_HOST = 'https://e2e-fixtures.invalid';
 
 /** 经 UI 建一个带模型清单的服务商（拉清单走路由拦截，不碰真网络）。 */
 async function createProviderWithModels(page: Page, models: string[]): Promise<void> {
+    await openShell(page);
     await page.route(`${MODEL_FIXTURE_HOST}/**`, route => route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -291,12 +292,19 @@ async function createProviderWithModels(page: Page, models: string[]): Promise<v
     await page.locator('.tt-api-row .tt-btn', { hasText: '编辑' }).click();
     await page.locator('.tt-btn', { hasText: '拉模型清单' }).click();
     await expect(page.locator('.tt-api-notice')).toContainText('已拉取');
-    await page.locator('.tt-btn-row .tt-btn', { hasText: '取消' }).click();
+    // 拉到的清单只在草稿里，保存才落盘（取消＝丢弃）
+    await page.locator('.tt-btn-row .tt-btn', { hasText: '保存' }).click();
+    await expect(page.locator('.tt-api-row')).toContainText('个模型');
 }
 
-/** 任务网格第 n 个任务行的模型下拉（批量行与表头除外）。 */
+/** 任务网格的任务行（表头与批量行同挂 .tt-task-grid-row，按类名剔除）。 */
+function taskRows(page: Page): ReturnType<Page['locator']> {
+    return page.locator('.tt-task-grid-row:not(.tt-task-grid-head):not(.tt-task-batch)');
+}
+
+/** 任务网格第 n 个任务行的模型下拉。 */
 function taskModelSelect(page: Page, index: number): ReturnType<Page['locator']> {
-    return page.locator('.tt-task-grid-row:not(.tt-task-grid-head):not(.tt-task-batch)').nth(index).locator('select[aria-label="模型"]');
+    return taskRows(page).nth(index).locator('select[aria-label="模型"]');
 }
 
 test('模型下拉：选中即写齐服务商＋模型，批量应用写穿两行', async ({ page }) => {
@@ -306,20 +314,19 @@ test('模型下拉：选中即写齐服务商＋模型，批量应用写穿两�
     await sel.selectOption({ label: 'weird"mod\\x' });
     const state = await sel.evaluate(el => {
         const s = el as HTMLSelectElement;
-        return { value: s.value, optionValue: s.selectedOptions[0]?.value, text: s.selectedOptions[0]?.textContent, index: s.selectedIndex };
+        return { text: s.selectedOptions[0]?.textContent, index: s.selectedIndex };
     });
     expect(state.index).toBeGreaterThanOrEqual(0);
     expect(state.text).toBe('weird"mod\\x');
-    expect(state.value).toBe(state.optionValue);
     // 选中即写档：该行不再是未配置态
-    await expect(page.locator('.tt-task-grid-row').first().locator('.tt-ui-status')).toHaveCount(0);
+    await expect(taskRows(page).nth(0).locator('.tt-ui-status')).toHaveCount(0);
     // 批量行选同一模型 → 应用到全部任务 → 两行同写、均无「未配置」
     await page.locator('.tt-task-batch select[aria-label="批量模型"]').selectOption({ label: 'weird"mod\\x' });
     await page.locator('.tt-task-batch-actions .tt-btn').click();
     for (const i of [0, 1]) {
         const s = taskModelSelect(page, i);
         await expect(s).toHaveValue(/weird/);
-        await expect(page.locator('.tt-task-grid-row').nth(i + 1).locator('.tt-ui-status')).toHaveCount(0);
+        await expect(taskRows(page).nth(i).locator('.tt-ui-status')).toHaveCount(0);
     }
 });
 
