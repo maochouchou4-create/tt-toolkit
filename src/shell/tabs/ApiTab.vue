@@ -132,7 +132,7 @@
               <option value="">（未选择）</option>
               <optgroup v-for="p in apis.endpoints" :key="p.id" :label="p.name || p.url">
                 <option v-if="p.models.length === 0" disabled>（未拉取模型清单）</option>
-                <option v-for="m in p.models" :key="m" :value="routeKeyOf(p.id, m)">{{ m }}</option>
+                <option v-for="m in optionModels(p, apis.taskProfiles[t.id].providerId, apis.taskProfiles[t.id].model)" :key="m" :value="routeKeyOf(p.id, m)">{{ m }}</option>
               </optgroup>
             </select>
           </span>
@@ -280,19 +280,44 @@ function onRouteChange(task: TaskId, event: Event): void {
     apis.updateTaskProfile(task, { providerId, model });
 }
 
-// 批量设置行：瞬态输入不落盘（落盘的只有「应用到全部任务」的写穿）
+/**
+ * 下拉候选＝服务商清单＋生效中的档案模型兜底：重拉清单或「只保留勾选」
+ * 收窄后，档案里仍生效的模型可能不在清单里——不补项下拉会 selectedIndex=-1
+ * 空白（看着像没配，实际照常出站）。补项只给生效中的档案值，批量草稿行不吃。
+ */
+function optionModels(p: ApiProvider, profileProviderId: string, profileModel: string): string[] {
+    if (p.id === profileProviderId && profileModel !== '' && !p.models.includes(profileModel)) {
+        return [...p.models, profileModel];
+    }
+    return p.models;
+}
+
+// 批量设置行：瞬态草稿不落盘（落盘的只有「应用到全部任务」的写穿）。
+// batchTarget 钉「所选服务商仍在且模型仍在清单」：服务商被删后草稿失效即
+// 清回「（未选择）」——不留 selectedIndex=-1 的空白，也不留给已删 provider
+// 写穿全行的路。草稿行不走 optionModels 的档案补项：补项只给生效中的档案值。
 const batchRouteKey = ref('');
-const batchReady = computed(() => batchRouteKey.value !== '');
+const batchTarget = computed<{ providerId: string; model: string } | null>(() => {
+    if (batchRouteKey.value === '') return null;
+    const { providerId, model } = parseRouteKey(batchRouteKey.value);
+    const provider = apis.endpoints.find(p => p.id === providerId);
+    return provider && provider.models.includes(model) ? { providerId, model } : null;
+});
+const batchReady = computed(() => batchTarget.value !== null);
+
+watch(batchReady, ready => {
+    if (!ready) batchRouteKey.value = '';
+});
 
 function onBatchRouteChange(event: Event): void {
     batchRouteKey.value = (event.target as HTMLSelectElement).value;
 }
 
 function applyBatch(): void {
-    if (!batchReady.value) return;
+    const target = batchTarget.value;
+    if (!target) return;
     // 行上所选即所应用（一次写齐服务商与模型）
-    const { providerId, model } = parseRouteKey(batchRouteKey.value);
-    apis.applyRouteToAllTasks(providerId, model);
+    apis.applyRouteToAllTasks(target.providerId, target.model);
 }
 
 function onEffortChange(task: TaskId, event: Event): void {
@@ -420,7 +445,7 @@ function onSave(): void {
 
 .tt-task-grid-row {
     display: grid;
-    grid-template-columns: minmax(5em, 0.9fr) minmax(0, 2.6fr) minmax(0, 0.9fr);
+    grid-template-columns: minmax(5em, 0.9fr) minmax(0, 2.6fr) minmax(max-content, 0.9fr);
     grid-template-areas: 'name model think';
     gap: var(--tt-sp-1) var(--tt-sp-2);
     align-items: center;
@@ -471,6 +496,12 @@ function onSave(): void {
    ——它会抹掉 grid-area 刚设的列起点，格子掉回自动放置） */
 .tt-task-batch-actions {
     grid-area: actions;
+}
+
+/* 批量按钮禁折行：壳宽 600–680px 时思考列的地板（max-content）已把按钮
+   列撑够，这里再保按钮文字本身不断行 */
+.tt-task-batch-actions .tt-btn {
+    white-space: nowrap;
 }
 
 /* 内联格标签：宽栏走表头不显示；窄栏表头隐去后每格自带（见下方 @container） */

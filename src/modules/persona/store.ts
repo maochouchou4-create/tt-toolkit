@@ -91,7 +91,7 @@ interface LastRunDescriptor {
 
 /**
  * 生成调用面配置解析：任务路由单点解析（人设生成行档案 → 服务商表）。
- * 未配置/悬空返回 null，由 generate/reroll 统一 fail fast；温度/思考强度
+ * 未配置/悬空返回 null，由 generate/reroll 统一 fail fast；思考强度
  * 随路由带出（档案缺席＝任务默认档），调用面只剩路由。
  */
 function buildApiConfig(): GenerationApiConfig | null {

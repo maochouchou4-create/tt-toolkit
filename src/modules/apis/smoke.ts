@@ -57,6 +57,7 @@ export function runApisSmoke(): void {
             && route.model === 'm-cheap'
             && route.temperature === TASK_PARAMS.choice.temperature
             && personaRoute !== null
+            && personaRoute.temperature === TASK_PARAMS.persona.temperature
             && personaRoute.reasoningEffort === 'low',
         `choice=${route ? `${route.model}@${route.identity.kind === 'provider' ? route.identity.url : 'host'}，t=${route.temperature}` : 'null'}；persona=${personaRoute ? `${personaRoute.model}@${personaRoute.identity.kind === 'provider' ? personaRoute.identity.url : 'host'}，t=${personaRoute.temperature}，effort=${personaRoute.reasoningEffort}` : 'null'}`,
     );

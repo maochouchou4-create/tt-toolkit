@@ -31,7 +31,7 @@ export class PersonaRunCancelled extends Error {
     }
 }
 
-/** 生成调用面的任务配置（store 侧经任务路由解析；温度/思考强度随档案带出）。 */
+/** 生成调用面的任务配置（store 侧经任务路由解析；思考强度随档案带出、温度＝任务固定常量）。 */
 export interface GenerationApiConfig {
     /** 任务出站路由（url/key/model/temperature/reasoningEffort；store 侧已解析非空）。 */
     route: TaskRoute;
@@ -79,7 +79,7 @@ export interface RequestOnceParams {
  * 请求并处理超时/中断/错误分类。生成链每段各调一次（每段超时独立）。
  *
  * 单一传输通道＝统一客户端的宿主生成路由（callGenerateEndpoint）。
- * persona 任务参数面由 routeToRequestConfig 组装：温度/思考强度随任务档案
+ * persona 任务参数面由 routeToRequestConfig 组装：思考强度随任务档案、温度＝任务固定常量
  * 带出（缺席＝默认档）、不发 max_tokens（长 YAML 友好，依赖宿主
  * insert_if_present 语义）、输出契约 prompt_only（纯文本）、stream 恒开、
  * 超时 600s（任务固化档）。

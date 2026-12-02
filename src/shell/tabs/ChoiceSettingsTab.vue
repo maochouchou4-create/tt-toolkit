@@ -2,7 +2,7 @@
   <!--
     选项生成设置：生成参数（含每轮自动生成开关与候选倍率池旋钮——
     生成行为参数归一处）。
-    输出契约/流式按任务固化（TASK_PARAMS），温度/思考强度与模型选择唯一
+    输出契约/流式按任务固化（TASK_PARAMS），思考强度与模型选择唯一
     入口＝「API」页「任务模型」卡——本页不再有生成通道卡。
     页面用 ui/ 原语组件拼装；控件皮肤在 .tt-ctrl、按钮在 .tt-btn。
   -->
@@ -68,4 +68,3 @@ function clampInt(event: Event, limits: { min: number; max: number }, fallback: 
     return Math.max(limits.min, Math.min(limits.max, Math.round(value)));
 }
 </script>
-

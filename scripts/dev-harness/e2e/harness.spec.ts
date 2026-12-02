@@ -271,3 +271,78 @@ test('窄栏重排：任务网格按壳宽断点换行（≤380 与 ≤600 两�
     expect(wide.shell).toBeGreaterThan(612);
     expect(wide, '>600：单行＋表头、内联标签隐去').toMatchObject({ headShown: true, label: false, lines: 1 });
 });
+
+// ---- 任务模型下拉（原生 optgroup 单写通道）----
+
+/** 模型清单端点 stub：fetchModels 双候选探测首中 base/v1/models（extractModelList 认 OpenAI 信封）。 */
+const MODEL_FIXTURE_HOST = 'https://e2e-fixtures.invalid';
+
+/** 经 UI 建一个带模型清单的服务商（拉清单走路由拦截，不碰真网络）。 */
+async function createProviderWithModels(page: Page, models: string[]): Promise<void> {
+    await page.route(`${MODEL_FIXTURE_HOST}/**`, route => route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: models.map(id => ({ id })) }),
+    }));
+    await page.getByRole('tab', { name: 'API' }).click();
+    await page.locator('.tt-btn', { hasText: '新增服务商' }).click();
+    await page.getByLabel('地址', { exact: true }).fill(`${MODEL_FIXTURE_HOST}/v1`);
+    await page.locator('.tt-btn', { hasText: '保存' }).click();
+    await page.locator('.tt-api-row .tt-btn', { hasText: '编辑' }).click();
+    await page.locator('.tt-btn', { hasText: '拉模型清单' }).click();
+    await expect(page.locator('.tt-api-notice')).toContainText('已拉取');
+    await page.locator('.tt-btn-row .tt-btn', { hasText: '取消' }).click();
+}
+
+/** 任务网格第 n 个任务行的模型下拉（批量行与表头除外）。 */
+function taskModelSelect(page: Page, index: number): ReturnType<Page['locator']> {
+    return page.locator('.tt-task-grid-row:not(.tt-task-grid-head):not(.tt-task-batch)').nth(index).locator('select[aria-label="模型"]');
+}
+
+test('模型下拉：选中即写齐服务商＋模型，批量应用写穿两行', async ({ page }) => {
+    // 含 " 与 \ 的模型 ID：option value 走 JSON 二元组编码，任意字符不歧义
+    await createProviderWithModels(page, ['weird"mod\\x', 'plain-model']);
+    const sel = taskModelSelect(page, 0);
+    await sel.selectOption({ label: 'weird"mod\\x' });
+    const state = await sel.evaluate(el => {
+        const s = el as HTMLSelectElement;
+        return { value: s.value, optionValue: s.selectedOptions[0]?.value, text: s.selectedOptions[0]?.textContent, index: s.selectedIndex };
+    });
+    expect(state.index).toBeGreaterThanOrEqual(0);
+    expect(state.text).toBe('weird"mod\\x');
+    expect(state.value).toBe(state.optionValue);
+    // 选中即写档：该行不再是未配置态
+    await expect(page.locator('.tt-task-grid-row').first().locator('.tt-ui-status')).toHaveCount(0);
+    // 批量行选同一模型 → 应用到全部任务 → 两行同写、均无「未配置」
+    await page.locator('.tt-task-batch select[aria-label="批量模型"]').selectOption({ label: 'weird"mod\\x' });
+    await page.locator('.tt-task-batch-actions .tt-btn').click();
+    for (const i of [0, 1]) {
+        const s = taskModelSelect(page, i);
+        await expect(s).toHaveValue(/weird/);
+        await expect(page.locator('.tt-task-grid-row').nth(i + 1).locator('.tt-ui-status')).toHaveCount(0);
+    }
+});
+
+test('模型下拉：档案模型不在清单仍显示；批量行随服务商删除失效', async ({ page }) => {
+    await createProviderWithModels(page, ['plain-model', 'spare-model']);
+    const sel = taskModelSelect(page, 0);
+    await sel.selectOption({ label: 'plain-model' });
+    // 清单收窄：只保留 spare-model → 档案里的 plain-model 掉出清单
+    await page.locator('.tt-api-row .tt-btn', { hasText: '编辑' }).click();
+    await page.locator('.tt-api-model-item', { hasText: 'spare-model' }).locator('input').check();
+    await page.locator('.tt-btn', { hasText: '只保留勾选' }).click();
+    await page.locator('.tt-btn-row .tt-btn', { hasText: '保存' }).click();
+    // 任务行仍显示真实生效的 plain-model（不空白）
+    const state = await sel.evaluate(el => {
+        const s = el as HTMLSelectElement;
+        return { text: s.selectedOptions[0]?.textContent, index: s.selectedIndex };
+    });
+    expect(state.index).toBeGreaterThanOrEqual(0);
+    expect(state.text).toBe('plain-model');
+    // 批量行先选一个模型；删服务商 → 草稿失效清回「（未选择）」且按钮 disabled
+    await page.locator('.tt-task-batch select[aria-label="批量模型"]').selectOption({ label: 'spare-model' });
+    page.on('dialog', dialog => void dialog.accept());
+    await page.locator('.tt-api-row .tt-btn--danger', { hasText: '删除' }).click();
+    await expect(page.locator('.tt-task-batch select[aria-label="批量模型"]')).toHaveValue('');
+    await expect(page.locator('.tt-task-batch-actions .tt-btn')).toBeDisabled();
+});
