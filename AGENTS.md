@@ -75,5 +75,5 @@ dist 新鲜度复验（commit 后、push 前，发布批必做）：再跑一次
 ## 深度背景（本机路径，仅限本机开发者）
 
 - 重写方案已随 v1.0.0 收官按生命周期删除，不再有方案 SSOT 文件；跨会话进度与踩坑以下一条的 memory 条目为准。
-- 跨会话进度与踩坑记忆：各机 agent-data 记忆仓的 `tauritavern-toolkit` 条目（机器私有路径，随 agent-data 同步；不再有仓内 SSOT 文件）。历史进 git log、规则进本文。
+- 跨会话进度与踩坑记忆：各机 agent-data 记忆仓的 `tt-*` 条目（`memory/machines/<机器>/`，一文件答一问，接手先读入口 `tt-toolkit-overview`；DSH 会话自动注入索引钩子，其他工具按前缀找；随 agent-data 同步，仓内无 SSOT 文件）。历史进 git log、规则进本文。
 - 用户协作习惯：中文交流；咨询只答不动手，等明确「开工」才改码；施工者（子智能体）自述不作裁决证据，验收由 Lead 亲跑门禁＋亲读关键代码；用户无法打开 devtools（打包版 Tauri），验收指引只给 UI 级步骤。
