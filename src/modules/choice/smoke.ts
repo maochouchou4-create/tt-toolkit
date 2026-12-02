@@ -9,7 +9,7 @@
 import { assembleMessages, DEFAULT_PROMPT_CONFIGS, renderDump, renderTraceCompact, type AssemblySources, type HistoryEntry, type PoolInjectionSupply } from '@/prompts';
 import { buildGenerateBody, callGenerateEndpoint } from '@/modules/apis/client';
 import { TASK_PARAMS } from '@/modules/apis/task-defaults';
-import { routeUnavailableError, mutateTaskProfiles, readTaskProfiles, resolveTaskRoute, writeTaskProfiles, type TaskProfilesDomain } from '@/modules/apis/task-profiles';
+import { routeUnavailableError, mutateTaskProfiles, readTaskProfiles, resolveTaskRoute, writeTaskProfiles, TASK_PROFILES_KEY, type TaskProfilesDomain } from '@/modules/apis/task-profiles';
 import { useRunlogStore } from '@/modules/runlog/store';
 import { createEndpoint, readApiDomain, writeApiDomain } from '@/modules/apis/storage';
 import { applyTransitionSeat, DEBUG_MALFORMED_RAW, parseOptions, recoverOptionsFromReasoning, type ParsedOption } from './parse';
@@ -1056,7 +1056,7 @@ function runConstantRequestChecks(): void {
         task: 'choice',
         identity: { kind: 'provider', url: 'https://api.example.com/v1', key: 'sk-test' },
         model: 'test-model',
-        temperature: TASK_PARAMS.choice.defaultTemperature,
+        temperature: TASK_PARAMS.choice.temperature,
         stream: TASK_PARAMS.choice.stream,
         outputContract: TASK_PARAMS.choice.outputContract,
         reasoningEffort: TASK_PARAMS.choice.defaultReasoningEffort,
@@ -1699,7 +1699,8 @@ async function runTimeoutChecks(): Promise<void> {
 
 /**
  * 任务路由单通道机判：未配置/悬空/缺模型 fail fast＋可调参数语义
- * （写档带出、缺席＝TASK_PARAMS 默认档、温度钳 0-2/非数剔除、思考枚举外剔除）。
+ * （写档带出、思考缺席＝TASK_PARAMS 默认档、温度恒任务固定值、思考枚举外
+ * 剔除、存量档温度键读侧丢弃）。
  */
 function runTaskRouteChecks(): void {
     const savedEndpoints = readApiDomain();
@@ -1713,36 +1714,30 @@ function runTaskRouteChecks(): void {
         setChoiceProfile('tp-p', '');
         check('任务路由：缺模型＝null', resolveTaskRoute('choice') === null);
         mutateTaskProfiles(profiles => {
-            profiles.choice = { providerId: 'tp-p', model: 'm-a', temperature: 1.3, reasoningEffort: 'low' };
+            profiles.choice = { providerId: 'tp-p', model: 'm-a', reasoningEffort: 'low' };
         });
         const route = resolveTaskRoute('choice');
-        check('任务路由：写档后带出所写值（url/key/model/温度/思考同点解析）',
+        check('任务路由：写档后带出所写值（url/key/model/思考同点解析）、温度＝任务固定值',
             !!route && route.identity.kind === 'provider' && route.identity.url === 'https://tp.example.com/v1' && route.identity.key === 'sk-tp'
-            && route.model === 'm-a' && route.temperature === 1.3 && route.reasoningEffort === 'low',
+            && route.model === 'm-a' && route.temperature === TASK_PARAMS.choice.temperature && route.reasoningEffort === 'low',
             `route=${JSON.stringify(route)}`);
         setChoiceProfile('tp-p', 'm-a');
         const defaultRoute = resolveTaskRoute('choice');
-        check('任务路由：温度/思考缺席＝TASK_PARAMS 任务默认档',
-            !!defaultRoute && defaultRoute.temperature === TASK_PARAMS.choice.defaultTemperature
-            && defaultRoute.reasoningEffort === TASK_PARAMS.choice.defaultReasoningEffort);
+        check('任务路由：思考缺席＝TASK_PARAMS 默认档',
+            !!defaultRoute && defaultRoute.reasoningEffort === TASK_PARAMS.choice.defaultReasoningEffort);
         mutateTaskProfiles(profiles => {
-            profiles.choice = { providerId: 'tp-p', model: 'm-a', temperature: 9, reasoningEffort: 'ultra' as never };
+            profiles.choice = { providerId: 'tp-p', model: 'm-a', reasoningEffort: 'ultra' as never };
         });
         const clamped = readTaskProfiles().choice;
-        check('任务档案 normalize：温度越界钳 0-2、思考枚举外剔除',
-            clamped.temperature === 2 && clamped.reasoningEffort === undefined,
+        check('任务档案 normalize：思考枚举外剔除',
+            clamped.reasoningEffort === undefined,
             `p=${JSON.stringify(clamped)}`);
-        mutateTaskProfiles(profiles => {
-            profiles.choice = { providerId: 'tp-p', model: 'm-a', temperature: -3, reasoningEffort: 'high' };
-        });
-        const clampedLow = readTaskProfiles().choice;
-        check('任务档案 normalize：温度下界钳 0', clampedLow.temperature === 0 && clampedLow.reasoningEffort === 'high');
-        mutateTaskProfiles(profiles => {
-            profiles.choice = { providerId: 'tp-p', model: 'm-a', temperature: Number.NaN };
-        });
+        // 存量档真实世界不受类型保护：温度键经类型断言直接落盘，读侧应丢弃
+        setGlobal(TASK_PROFILES_KEY, { choice: { providerId: 'tp-p', model: 'm-a', temperature: 1.3, reasoningEffort: 'high' }, persona: { providerId: '', model: '' } } as unknown as TaskProfilesDomain);
         const dropped = readTaskProfiles().choice;
-        check('任务档案 normalize：非数温度剔除（回任务默认档语义）',
-            dropped.temperature === undefined && dropped.model === 'm-a');
+        check('任务档案 normalize：存量档 temperature 键读侧丢弃',
+            !('temperature' in dropped) && dropped.reasoningEffort === 'high' && dropped.model === 'm-a',
+            `p=${JSON.stringify(dropped)}`);
     } finally {
         writeTaskProfiles(JSON.parse(savedProfilesJson) as TaskProfilesDomain);
         writeApiDomain(savedEndpoints);

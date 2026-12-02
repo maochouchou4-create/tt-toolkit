@@ -540,7 +540,7 @@ if (!('tt-choice-gen' in globalThis.__TT_SMOKE_STUBS__.SlashCommandParser.comman
 // ---------------------------------------------------------------------------
 // PASS 行数精确断言（丢断言必须红）：check() 调用数可数，增删断言同步
 // bump 期望值。构成沿革归 git 历史，不在注释里记账。
-const CHOICE_PASS_EXPECTED = 149;
+const CHOICE_PASS_EXPECTED = 148;
 const choicePassLines = boot1Lines.filter(l => l.startsWith('[choice-smoke] PASS'));
 const choiceFailLines = boot1Lines.filter(MODULE_FAIL_LINE('choice'));
 if (choicePassLines.length !== CHOICE_PASS_EXPECTED || choiceFailLines.length > 0) {
@@ -736,7 +736,7 @@ if (seg2ChoicePass !== CHOICE_PASS_EXPECTED || seg2PersonaPass !== PERSONA_PASS_
 // ＝收官版本。版本 bump＝五处同步改——漏改任何一处这里红；dist 内嵌一处
 // 专防「src 已 bump 而 dist 未重建」（构建链漏跑）。
 // ---------------------------------------------------------------------------
-const EXPECTED_VERSION = '3.6.0';
+const EXPECTED_VERSION = '3.7.0';
 const readJsonVersion = rel => JSON.parse(readFileSync(new URL(rel, import.meta.url), 'utf8')).version;
 // 行首锚防注释骗门：version.ts 里出现同款式注释行（如「旧：export const
 // version = '…';」）时，无锚正则会取到注释值——注释值恰等于期望即假绿

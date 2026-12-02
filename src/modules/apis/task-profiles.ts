@@ -2,8 +2,8 @@
  * 任务档案存储域（extension_settings.ttToolkit.taskProfiles）＋跟随开关
  * （followTavern）。
  *
- * 任务出站路由单通道：档案（该任务走哪个服务商＋哪个模型＋温度/
- * 思考强度）→ 服务商表 → 身份与采样参数。跟随开关开时身份来源切到
+ * 任务出站路由单通道：档案（该任务走哪个服务商＋哪个模型＋思考强度）
+ * → 服务商表 → 身份与采样参数。跟随开关开时身份来源切到
  * 宿主当前连接（跟随＝出站身份与模型的来源切换，不是清空手动配置——
  * 关掉即回到档案行原值）。全仓唯一出站身份解析点（resolveTaskRoute），
  * 消费方禁旁路直读档案；路由 → 生成请求配置的组装同样只有一条出口
@@ -46,15 +46,13 @@ export const REASONING_EFFORTS = ['off', 'low', 'medium', 'high'] as const;
 export type ReasoningEffort = typeof REASONING_EFFORTS[number];
 
 /**
- * 任务档案值：该任务出站走哪个服务商＋哪个模型＋温度/思考强度
- * （providerId/model 空＝未配置，入口 fail fast；temperature/reasoningEffort
+ * 任务档案值：该任务出站走哪个服务商＋哪个模型＋思考强度
+ * （providerId/model 空＝未配置，入口 fail fast；reasoningEffort
  * 缺席＝任务默认档——改默认值时未动过的行自动跟随）。
  */
 export interface TaskProfile {
     providerId: string;
     model: string;
-    /** 采样温度（任务级配置）：缺席＝TASK_PARAMS 默认值；normalize 钳制 0-2、非数剔除。 */
-    temperature?: number;
     /** 思考强度（任务级配置）：缺席＝TASK_PARAMS 默认档；normalize 枚举外剔除。 */
     reasoningEffort?: ReasoningEffort;
 }
@@ -91,7 +89,7 @@ function normalizeString(value: unknown): string {
     return typeof value === 'string' ? value : '';
 }
 
-/** 单行归一：providerId/model 坏类型归空串；温度钳 0-2、非数剔除；思考强度枚举外剔除。 */
+/** 单行归一：providerId/model 坏类型归空串；思考强度枚举外剔除。 */
 function normalizeProfile(value: unknown): TaskProfile {
     if (!value || typeof value !== 'object') return emptyTaskProfile();
     const raw = value as Record<string, unknown>;
@@ -99,9 +97,6 @@ function normalizeProfile(value: unknown): TaskProfile {
         providerId: normalizeString(raw.providerId),
         model: normalizeString(raw.model),
     };
-    if (typeof raw.temperature === 'number' && Number.isFinite(raw.temperature)) {
-        profile.temperature = Math.min(2, Math.max(0, raw.temperature));
-    }
     if (typeof raw.reasoningEffort === 'string'
         && REASONING_EFFORTS.includes(raw.reasoningEffort as ReasoningEffort)) {
         profile.reasoningEffort = raw.reasoningEffort as ReasoningEffort;
@@ -295,12 +290,12 @@ function hostIdentityFrom(conn: HostConnection): TaskRouteHostIdentity {
 
 /**
  * 任务出站路由（全仓唯一解析点）。跟随开＝宿主当前连接（实时读，档案行
- * 的调参档仍生效——跟随替换的是身份与模型，不是采样参数）；跟随关＝
+ * 的思考强度档仍生效——跟随替换的是身份与模型，不是思考强度）；跟随关＝
  * 档案行 → 服务商表。未配置/悬空/缺模型/跟随被挡返回 null＝入口 fail fast。
  */
 export function resolveTaskRoute(task: TaskId): TaskRoute | null {
     const profile = readTaskProfiles()[task];
-    const temperature = profile.temperature ?? TASK_PARAMS[task].defaultTemperature;
+    const temperature = TASK_PARAMS[task].temperature;
     const reasoningEffort = profile.reasoningEffort ?? TASK_PARAMS[task].defaultReasoningEffort;
     if (readFollowTavern()) {
         const conn = readHostConnection();
@@ -333,7 +328,7 @@ export function resolveTaskRoute(task: TaskId): TaskRoute | null {
 export function routeUnavailableMessage(task: TaskId): string {
     const followIssue = followBlockReason();
     if (followIssue) return followIssue;
-    return `未配置${taskLabel(task)}模型——到「API」页「任务模型」卡给「${taskLabel(task)}」选择服务商与模型`;
+    return `未配置${taskLabel(task)}模型——到「API」页「任务模型」卡给「${taskLabel(task)}」选择模型`;
 }
 
 /** 路由不可用态的抛错形态（生成入口 fail fast 用；文案与上一函数同源）。 */
@@ -383,7 +378,7 @@ export function resetTaskProfilesForProvider(providerId: string): void {
 
 /**
  * 批量设置行的存储写口：一次性把全部任务档案指到同一服务商与模型。
- * 值照写（含空串），非空 gate 由调用侧把关；调参档（温度/思考）不在
+ * 值照写（含空串），非空 gate 由调用侧把关；调参档（思考）不在
  * 写面上——缺席即默认档是档案语义的一部分，批量换路由不应改动它。
  */
 export function setRouteForAllTasks(providerId: string, model: string): void {

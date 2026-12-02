@@ -229,7 +229,7 @@ test('右栏停靠：壳贴视口右缘、顶在顶栏下、不压聊天栏，�
     expect(floored, '地板 260px').toBeCloseTo(260, 0);
 });
 
-test('窄栏重排：任务网格按壳宽断点换行（≤380 三行 / ≤600 两行 / >600 单行表头）', async ({ page }) => {
+test('窄栏重排：任务网格按壳宽断点换行（≤380 与 ≤600 两行 / >600 单行表头）', async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 900 });
     await openShell(page);
     await page.getByRole('tab', { name: 'API' }).click();
@@ -249,21 +249,24 @@ test('窄栏重排：任务网格按壳宽断点换行（≤380 三行 / ≤600 
                 bottom = Math.max(bottom, r.bottom);
             }
             const label = getComputedStyle(row.querySelector('.tt-cell-label')!).display !== 'none';
-            const batchBtn = document.querySelector('.tt-task-batch-actions .tt-btn')!.getBoundingClientRect();
+            // 批量行模型下拉是否占满网格内容宽（两行布局下模型占整行）
+            const sel = document.querySelector('.tt-task-batch .tt-task-grid-cell--model .tt-ctrl')!.getBoundingClientRect();
             const batchRow = document.querySelector('.tt-task-batch')!.getBoundingClientRect();
-            return { shell, headShown: getComputedStyle(head).display !== 'none', lines, label, batchFullWidth: Math.abs(batchBtn.width - batchRow.width) < 2 };
+            const cs = getComputedStyle(document.querySelector('.tt-task-batch')!);
+            const content = batchRow.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+            return { shell, headShown: getComputedStyle(head).display !== 'none', lines, label, batchSelectFullWidth: Math.abs(sel.width - content) < 2 };
         });
     };
     // 容器查询量壳内容盒（＝border-box − 12px 边框＋内边距）
     const narrow = await probe(62);
     expect(narrow.shell).toBeLessThanOrEqual(392);
-    expect(narrow, '≤380：三行、表头隐去、内联标签').toMatchObject({ headShown: false, label: true, lines: 3 });
-    expect(narrow.batchFullWidth, '批量按钮整行占满').toBe(true);
+    expect(narrow, '≤380：两行、表头隐去、内联标签').toMatchObject({ headShown: false, label: true, lines: 2 });
+    expect(narrow.batchSelectFullWidth, '批量模型下拉整行占满').toBe(true);
     const mid = await probe(36);
     expect(mid.shell).toBeGreaterThan(392);
     expect(mid.shell).toBeLessThanOrEqual(612);
     expect(mid, '≤600：两行、表头隐去、内联标签').toMatchObject({ headShown: false, label: true, lines: 2 });
-    expect(mid.batchFullWidth, '批量按钮整行占满').toBe(true);
+    expect(mid.batchSelectFullWidth, '批量模型下拉整行占满').toBe(true);
     const wide = await probe(23);
     expect(wide.shell).toBeGreaterThan(612);
     expect(wide, '>600：单行＋表头、内联标签隐去').toMatchObject({ headShown: true, label: false, lines: 1 });

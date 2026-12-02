@@ -28,7 +28,7 @@ export function runApisSmoke(): void {
     const P = createEndpoint('批量冒烟站');
     upsertEndpoint({ ...P, url: 'https://smoke.apis-smoke/v1', key: 'sk-apis-smoke', models: ['m-cheap', 'm-strong2'] });
     writeTaskProfiles({
-        choice: { providerId: P.id, model: 'm-strong', temperature: 1.3 },
+        choice: { providerId: P.id, model: 'm-strong', reasoningEffort: 'medium' },
         persona: { providerId: P.id, model: 'm-strong', reasoningEffort: 'low' },
     });
 
@@ -42,8 +42,8 @@ export function runApisSmoke(): void {
 
     check(
         '调参档保留',
-        afterBatch.choice.temperature === 1.3 && afterBatch.persona.reasoningEffort === 'low',
-        `choice.temperature=${afterBatch.choice.temperature}，persona.reasoningEffort=${afterBatch.persona.reasoningEffort}`,
+        afterBatch.choice.reasoningEffort === 'medium' && afterBatch.persona.reasoningEffort === 'low',
+        `choice.reasoningEffort=${afterBatch.choice.reasoningEffort}，persona.reasoningEffort=${afterBatch.persona.reasoningEffort}`,
     );
 
     const route = resolveTaskRoute('choice');
@@ -55,9 +55,8 @@ export function runApisSmoke(): void {
             && route.identity.url === 'https://smoke.apis-smoke/v1'
             && route.identity.key === 'sk-apis-smoke'
             && route.model === 'm-cheap'
-            && route.temperature === 1.3
+            && route.temperature === TASK_PARAMS.choice.temperature
             && personaRoute !== null
-            && personaRoute.temperature === TASK_PARAMS.persona.defaultTemperature
             && personaRoute.reasoningEffort === 'low',
         `choice=${route ? `${route.model}@${route.identity.kind === 'provider' ? route.identity.url : 'host'}，t=${route.temperature}` : 'null'}；persona=${personaRoute ? `${personaRoute.model}@${personaRoute.identity.kind === 'provider' ? personaRoute.identity.url : 'host'}，t=${personaRoute.temperature}，effort=${personaRoute.reasoningEffort}` : 'null'}`,
     );
@@ -215,12 +214,12 @@ function runFollowChecks(): void {
     // ③ 跟随开＋档案行 override 调参档 → 跟随只换身份不换采样参数：
     // override 半边（变异「跟随分支改发任务默认」在此红）
     conn.custom_url = 'https://follow.example/v1';
-    writeTaskProfiles({ choice: { providerId: '', model: '', temperature: 0.25, reasoningEffort: 'low' }, persona: { providerId: '', model: '' } });
+    writeTaskProfiles({ choice: { providerId: '', model: '', reasoningEffort: 'low' }, persona: { providerId: '', model: '' } });
     const overrideRoute = resolveTaskRoute('choice');
     check(
-        '跟随态调参：档案行 override 温度/思考生效',
-        overrideRoute !== null && overrideRoute.temperature === 0.25 && overrideRoute.reasoningEffort === 'low',
-        `route=${overrideRoute ? `t=${overrideRoute.temperature}，effort=${overrideRoute.reasoningEffort}` : 'null'}`,
+        '跟随态调参：档案行 override 思考强度生效',
+        overrideRoute !== null && overrideRoute.reasoningEffort === 'low',
+        `route=${overrideRoute ? `effort=${overrideRoute.reasoningEffort}` : 'null'}`,
     );
 
     // ③b 清空档案行 → 调参回落任务默认（默认半边）
@@ -235,7 +234,7 @@ function runFollowChecks(): void {
             && followRoute.identity.customUrl === 'https://follow.example/v1'
             && followRoute.model === 'm-follow'
             && followRoute.noPrefill === false
-            && followRoute.temperature === TASK_PARAMS.choice.defaultTemperature
+            && followRoute.temperature === TASK_PARAMS.choice.temperature
             && followRoute.reasoningEffort === TASK_PARAMS.choice.defaultReasoningEffort,
         `route=${followRoute ? JSON.stringify(followRoute) : 'null'}`,
     );

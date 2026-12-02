@@ -1,9 +1,11 @@
 <template>
   <!--
     「API」tab：服务商接入身份维护（列表/增删改/拉模型清单）＋任务模型
-    （任务档案，各任务独立选服务商与模型；跟随开关开时身份与模型镜像
-    酒馆当前连接，档案行调参档仍生效）＋生成注入（破限预设）。
-    url+key＝服务商，模型选择权在任务模型卡——两层分离。
+    （任务模型＝各任务在一个按服务商分组的原生下拉里选模型（选中即一次
+    写齐服务商与模型）；思考强度按行可调；温度是任务固定值不在此页；
+    跟随开关开时身份与模型镜像酒馆当前连接，档案行思考强度档仍生效）
+    ＋生成注入（破限预设）。
+    url+key＝服务商，模型选择权在任务模型卡按服务商分组的下拉——两层分离。
     页面用 ui/ 原语组件拼装；控件皮肤在 .tt-ctrl、按钮在 .tt-btn，
     字号/间距只走 --tt-* 令牌，本样式只余页面私有布局。
   -->
@@ -85,33 +87,28 @@
       <div class="tt-task-grid" role="table">
         <div class="tt-row tt-task-grid-row tt-task-grid-head" role="row">
           <span class="tt-task-grid-cell tt-task-grid-cell--name" role="presentation" />
-          <span class="tt-task-grid-cell" role="columnheader">服务商</span>
           <span class="tt-task-grid-cell" role="columnheader">模型</span>
-          <span class="tt-task-grid-cell" role="columnheader">温度</span>
           <span class="tt-task-grid-cell" role="columnheader">思考</span>
         </div>
         <div class="tt-row tt-task-grid-row tt-task-batch" role="presentation">
           <span class="tt-task-grid-cell tt-task-grid-cell--name">
             <span class="tt-task-label">批量设置</span>
           </span>
-          <span class="tt-task-grid-cell tt-task-grid-cell--provider">
-            <span class="tt-cell-label">服务商</span>
-            <select class="tt-ctrl" :value="batchProviderId" :disabled="apis.followTavern" aria-label="批量服务商" @change="onBatchProviderChange">
-              <option value="">（未选择）</option>
-              <option v-for="p in apis.endpoints" :key="p.id" :value="p.id">{{ p.name || p.url }}</option>
-            </select>
-          </span>
           <span class="tt-task-grid-cell tt-task-grid-cell--model">
             <span class="tt-cell-label">模型</span>
-            <TTCombobox
-              :model-value="batchModel"
-              :options="modelsOf(batchProviderId)"
-              :empty-text="modelEmptyText(batchProviderId)"
+            <select
+              class="tt-ctrl"
+              :value="batchRouteKey"
               :disabled="apis.followTavern"
-              placeholder="模型 ID"
               aria-label="批量模型"
-              @update:model-value="onBatchModelInput"
-            />
+              @change="onBatchRouteChange"
+            >
+              <option value="">（未选择）</option>
+              <optgroup v-for="p in apis.endpoints" :key="p.id" :label="p.name || p.url">
+                <option v-if="p.models.length === 0" disabled>（未拉取模型清单）</option>
+                <option v-for="m in p.models" :key="m" :value="routeKeyOf(p.id, m)">{{ m }}</option>
+              </optgroup>
+            </select>
           </span>
           <span class="tt-task-grid-cell tt-task-grid-cell--actions tt-task-batch-actions">
             <button type="button" class="tt-btn" :disabled="apis.followTavern || !batchReady" @click="applyBatch">应用到全部任务</button>
@@ -123,44 +120,21 @@
             <TTStatus v-if="profileStatus(t.id) === 'dangling'" tone="err">所选服务商已删除，请重新选择</TTStatus>
             <TTStatus v-else-if="profileStatus(t.id) === 'empty' && !apis.followTavern" tone="muted">未配置</TTStatus>
           </span>
-          <span class="tt-task-grid-cell tt-task-grid-cell--provider" role="cell">
-            <span class="tt-cell-label">服务商</span>
-            <select
-              class="tt-ctrl"
-              :value="apis.taskProfiles[t.id].providerId"
-              :disabled="apis.followTavern"
-              aria-label="服务商"
-              @change="onProviderChange(t.id, $event)"
-            >
-              <option value="">（未选择）</option>
-              <option v-for="p in apis.endpoints" :key="p.id" :value="p.id">{{ p.name || p.url }}</option>
-            </select>
-          </span>
           <span class="tt-task-grid-cell tt-task-grid-cell--model" role="cell">
             <span class="tt-cell-label">模型</span>
-            <TTCombobox
-              :model-value="apis.taskProfiles[t.id].model"
-              :options="modelsOf(apis.taskProfiles[t.id].providerId)"
-              :empty-text="modelEmptyText(apis.taskProfiles[t.id].providerId)"
-              :disabled="apis.followTavern"
-              placeholder="模型 ID"
-              aria-label="模型"
-              @update:model-value="onModelInput(t.id, $event)"
-            />
-          </span>
-          <span class="tt-task-grid-cell tt-task-grid-cell--temp" role="cell">
-            <span class="tt-cell-label">温度</span>
-            <input
+            <select
               class="tt-ctrl"
-              :value="apis.taskProfiles[t.id].temperature ?? ''"
-              type="number"
-              min="0"
-              max="2"
-              step="0.1"
-              placeholder="默认"
-              aria-label="温度"
-              @change="onTemperatureInput(t.id, $event)"
+              :value="routeKeyOf(apis.taskProfiles[t.id].providerId, apis.taskProfiles[t.id].model)"
+              :disabled="apis.followTavern"
+              aria-label="模型"
+              @change="onRouteChange(t.id, $event)"
             >
+              <option value="">（未选择）</option>
+              <optgroup v-for="p in apis.endpoints" :key="p.id" :label="p.name || p.url">
+                <option v-if="p.models.length === 0" disabled>（未拉取模型清单）</option>
+                <option v-for="m in p.models" :key="m" :value="routeKeyOf(p.id, m)">{{ m }}</option>
+              </optgroup>
+            </select>
           </span>
           <span class="tt-task-grid-cell tt-task-grid-cell--think" role="cell">
             <span class="tt-cell-label">思考</span>
@@ -197,7 +171,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { REASONING_EFFORTS, TASK_PARAMS, useApisStore, type ApiProvider, type ReasoningEffort } from '@/modules/apis';
 import { TASKS, type TaskId } from '@/tasks';
 import { showToast } from '@/host';
-import { TTCard, TTCombobox, TTField, TTStatus, matchesOption } from '@/shell/ui';
+import { TTCard, TTField, TTStatus } from '@/shell/ui';
 
 const apis = useApisStore();
 
@@ -253,11 +227,11 @@ watch(() => apis.draft?.id, () => {
 
 const keepReady = computed(() => checkedModels.value.size > 0);
 
-/** 过滤只帮定位不影响勾选：空词＝全表；谓词与 TTCombobox 同源（matchesOption）。 */
+/** 过滤只帮定位不影响勾选：空词＝全表（大小写不敏感 substring）。 */
 const filteredDraftModels = computed(() => {
     const draft = apis.draft;
     if (!draft) return [];
-    return draft.models.filter(m => matchesOption(m, modelFilter.value));
+    return draft.models.filter(m => m.toLowerCase().includes(modelFilter.value.toLowerCase()));
 });
 
 function keepChecked(): void {
@@ -281,62 +255,44 @@ function resetPrefill(provider: ApiProvider): void {
     showToast('已恢复该端点的续写能力');
 }
 
-/** 行状态：悬空（服务商已删）/空（未配置）/就绪不显示。 */
+/** 行状态：悬空（服务商已删）/空（未配置，含只差模型）/就绪不显示。 */
 function profileStatus(task: TaskId): 'empty' | 'dangling' | 'ready' {
     const profile = apis.taskProfiles[task];
-    if (!profile.providerId) return 'empty';
+    if (!profile.providerId || !profile.model) return 'empty';
     return apis.endpoints.some(p => p.id === profile.providerId) ? 'ready' : 'dangling';
 }
 
-function modelsOf(providerId: string): string[] {
-    return apis.endpoints.find(p => p.id === providerId)?.models ?? [];
+/** 档案值 ↔ 下拉 option 值：providerId 与 model 以 JSON 二元组编码（模型 ID 含任意字符都不歧义）；任一半为空＝未选择。 */
+function routeKeyOf(providerId: string, model: string): string {
+    return providerId === '' || model === '' ? '' : JSON.stringify([providerId, model]);
 }
-
-/** 模型候选空态文案：区分「没选服务商」与「选了但没清单」两种状态。 */
-function modelEmptyText(providerId: string): string {
-    return providerId ? '暂无模型清单' : '请先选择服务商';
+function parseRouteKey(key: string): { providerId: string; model: string } {
+    if (key === '') return { providerId: '', model: '' };
+    const parsed: unknown = JSON.parse(key);
+    if (!Array.isArray(parsed) || parsed.length !== 2 || typeof parsed[0] !== 'string' || typeof parsed[1] !== 'string') {
+        return { providerId: '', model: '' };
+    }
+    return { providerId: parsed[0], model: parsed[1] };
 }
-
-function onProviderChange(task: TaskId, event: Event): void {
-    // 换服务商不保留旧模型（模型属于服务商），回未配置态等用户重选
-    apis.updateTaskProfile(task, { providerId: (event.target as HTMLSelectElement).value, model: '' });
-}
-
-/** 模型值唯一写通道（手填与候选选中同路），trim 语义在此收口。 */
-function onModelInput(task: TaskId, value: string): void {
-    apis.updateTaskProfile(task, { model: value.trim() });
+/** 模型下拉唯一写通道：选中项一次写齐服务商与模型。 */
+function onRouteChange(task: TaskId, event: Event): void {
+    const { providerId, model } = parseRouteKey((event.target as HTMLSelectElement).value);
+    apis.updateTaskProfile(task, { providerId, model });
 }
 
 // 批量设置行：瞬态输入不落盘（落盘的只有「应用到全部任务」的写穿）
-const batchProviderId = ref('');
-const batchModel = ref('');
-const batchReady = computed(() => batchProviderId.value !== '' && batchModel.value.trim() !== '');
+const batchRouteKey = ref('');
+const batchReady = computed(() => batchRouteKey.value !== '');
 
-function onBatchProviderChange(event: Event): void {
-    // 模型属于服务商：换批量服务商即清空模型，同任务行 onProviderChange 语义
-    batchProviderId.value = (event.target as HTMLSelectElement).value;
-    batchModel.value = '';
-}
-
-function onBatchModelInput(value: string): void {
-    batchModel.value = value;
+function onBatchRouteChange(event: Event): void {
+    batchRouteKey.value = (event.target as HTMLSelectElement).value;
 }
 
 function applyBatch(): void {
     if (!batchReady.value) return;
-    // 保留所填（行上所见即所应用）；trim 在此收口，ref 存原始输入
-    apis.applyRouteToAllTasks(batchProviderId.value, batchModel.value.trim());
-}
-
-function onTemperatureInput(task: TaskId, event: Event): void {
-    const raw = (event.target as HTMLInputElement).value.trim();
-    // 空/非法＝回任务默认档（档案字段缺席语义）；合法值钳制归 normalize 写通道
-    if (raw === '') {
-        apis.updateTaskProfile(task, { temperature: undefined });
-        return;
-    }
-    const value = Number(raw);
-    apis.updateTaskProfile(task, { temperature: Number.isFinite(value) ? value : undefined });
+    // 行上所选即所应用（一次写齐服务商与模型）
+    const { providerId, model } = parseRouteKey(batchRouteKey.value);
+    apis.applyRouteToAllTasks(providerId, model);
 }
 
 function onEffortChange(task: TaskId, event: Event): void {
@@ -447,7 +403,7 @@ function onSave(): void {
     flex-direction: column;
 }
 
-/* 跟随开关与状态行：卡首独立两行，不进网格（列宽是为五行控件设计的） */
+/* 跟随开关与状态行：卡首独立两行，不进网格（列宽是为三列控件设计的） */
 .tt-task-follow-toggle {
     display: flex;
     align-items: center;
@@ -464,10 +420,16 @@ function onSave(): void {
 
 .tt-task-grid-row {
     display: grid;
-    grid-template-columns: minmax(5em, 0.9fr) minmax(0, 1.1fr) minmax(0, 1.5fr) minmax(4.5em, 0.6fr) minmax(0, 0.9fr);
+    grid-template-columns: minmax(5em, 0.9fr) minmax(0, 2.6fr) minmax(0, 0.9fr);
+    grid-template-areas: 'name model think';
     gap: var(--tt-sp-1) var(--tt-sp-2);
     align-items: center;
     border-bottom: 1px dashed var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.3));
+}
+
+/* 批量行无思考格：宽栏按钮占思考列 */
+.tt-task-batch {
+    grid-template-areas: 'name model actions';
 }
 
 .tt-task-grid-cell {
@@ -476,15 +438,23 @@ function onSave(): void {
     min-width: 0;
 }
 
-.tt-task-grid-cell > .tt-ctrl,
-.tt-task-grid-cell > .tt-combobox {
+.tt-task-grid-cell > .tt-ctrl {
     width: 100%;
 }
 
 .tt-task-grid-cell--name {
+    grid-area: name;
     flex-wrap: wrap;
     align-items: baseline;
     gap: var(--tt-sp-1) var(--tt-sp-2);
+}
+
+.tt-task-grid-cell--model {
+    grid-area: model;
+}
+
+.tt-task-grid-cell--think {
+    grid-area: think;
 }
 
 .tt-task-grid-head .tt-task-grid-cell {
@@ -497,9 +467,10 @@ function onSave(): void {
     font-size: var(--tt-fs-aux);
 }
 
-/* 批量行按钮占温度＋思考两列（该行没有这两个数据格） */
+/* 批量行按钮落 actions 命名区域（命名区域整格承接。不要再写 grid-column:auto
+   ——它会抹掉 grid-area 刚设的列起点，格子掉回自动放置） */
 .tt-task-batch-actions {
-    grid-column: 4 / -1;
+    grid-area: actions;
 }
 
 /* 内联格标签：宽栏走表头不显示；窄栏表头隐去后每格自带（见下方 @container） */
@@ -508,11 +479,11 @@ function onSave(): void {
 }
 
 /* ===== 窄栏重排（容器＝壳，壳宽＝酒馆右栏宽，随「聊天宽度」设置实时变） =====
- * 宽栏（>600）：单行五列＋表头（五列控件的舒适下限；旧 560 浮层在这个
- *   布局下用户实测「拥挤」，所以 600 以下不再硬塞一行）。
- * 中栏（≤600）：两行——名字｜服务商｜模型 / 温度｜思考（思考占两格），
- *   表头隐去、每格自带内联小标签。
- * 窄栏（≤380）：三行两列——名字整行 / 服务商｜模型 / 温度｜思考。
+ * 宽栏（>600）：单行三列＋表头。
+ * 窄栏（≤600）：两行——名字｜思考 / 模型占整行；批量行——名字｜按钮 /
+ *   模型占整行。表头隐去、每格自带内联小标签。
+ * 极窄（≤380）：不再给任务网格单独规则——两行布局在 260px 地板宽下仍够用；
+ *   只保留服务商列表行 .tt-api-row 的折行规则。
  * 断点按壳宽而非视口：壳停靠右栏，视口宽不等于栏宽。查询量的是壳的
  * 内容盒（container-type: inline-size），壳 border-box 再加 12px 边框＋内边距。 */
 @container (max-width: 600px) {
@@ -521,20 +492,20 @@ function onSave(): void {
     }
 
     .tt-task-grid-row {
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1.5fr);
+        grid-template-columns: minmax(5em, 1fr) minmax(0, 2fr);
         grid-template-areas:
-            'name provider model'
-            'temp think think';
+            'name think'
+            'model model';
         /* 行间距 sp-3：上一行的控件与下一行的控件是硬边对硬边（控件叠控件
            口径 sp-3；sp-1 实测被 e2e 净距门判贴线） */
         row-gap: var(--tt-sp-3);
     }
 
-    /* 批量行无温度/思考格：第二行整行给按钮 */
+    /* 批量行无思考格：第二行整行给模型下拉 */
     .tt-task-batch {
         grid-template-areas:
-            'name provider model'
-            'actions actions actions';
+            'name actions'
+            'model model';
     }
 
     .tt-task-grid-cell {
@@ -550,50 +521,12 @@ function onSave(): void {
     }
 
     .tt-task-grid-cell--name {
-        grid-area: name;
         flex-direction: row;
         align-items: baseline;
-    }
-
-    .tt-task-grid-cell--provider {
-        grid-area: provider;
-    }
-
-    .tt-task-grid-cell--model {
-        grid-area: model;
-    }
-
-    .tt-task-grid-cell--temp {
-        grid-area: temp;
-    }
-
-    .tt-task-grid-cell--think {
-        grid-area: think;
-    }
-
-    /* 命名区域整格承接（含两列跨度）。不要再写 grid-column:auto——它会抹掉
-       grid-area 刚设的列起点，格子掉回自动放置（实测只剩 1fr 一列宽） */
-    .tt-task-batch-actions {
-        grid-area: actions;
     }
 }
 
 @container (max-width: 380px) {
-    .tt-task-grid-row {
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
-        grid-template-areas:
-            'name name'
-            'provider model'
-            'temp think';
-    }
-
-    .tt-task-batch {
-        grid-template-areas:
-            'name name'
-            'provider model'
-            'actions actions';
-    }
-
     /* 服务商行：信息块独占首行，按钮组折到下一行——否则三颗按钮（复位/
        编辑/删除）把信息块挤成「不支持 / prefill」式的碎行 */
     .tt-api-row {
@@ -623,7 +556,7 @@ function onSave(): void {
 }
 
 /* 模型清单勾选筛选面：过滤行/滚动列表/空态。列表区常驻渲染，
-   max-height 与 TTCombobox 弹层同值先例（240px）。过滤框贴着下方的
+   max-height 240px 沿既有值。过滤框贴着下方的
    清单框（它筛的就是这个框），底部留 sp-2 不贴框边 */
 .tt-api-model-filter {
     padding: var(--tt-sp-1) 0 var(--tt-sp-2);

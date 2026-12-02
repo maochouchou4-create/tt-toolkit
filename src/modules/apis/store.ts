@@ -78,7 +78,7 @@ export const useApisStore = defineStore('tt-apis', {
             });
             this.revision += 1;
         },
-        /** 批量设置行的写通道（各行同换服务商＋模型；调参档不动）。 */
+        /** 批量设置行的写通道（各行同换服务商＋模型；思考档不动）。 */
         applyRouteToAllTasks(providerId: string, model: string) {
             setRouteForAllTasks(providerId, model);
             this.revision += 1;
