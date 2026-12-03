@@ -419,19 +419,6 @@ function runPersonaAssemblyChecks(): void {
     check('persona 组装：档案段叶边界段整段逐字节＝按本次 schema 收敛的成文（段头同源·无第二份手抄）',
         assembledDefinitionSection === `\n${convergedDefinitions}\n`,
         `段长=${assembledDefinitionSection.length} 收敛渲染=${convergedDefinitions.length}`);
-
-    // 模块开关闭环：关指令模块→user 消失 trace 留痕；开回→恢复。
-    // 提示词编辑面已删（toggleModule action 同删）——
-    // 改本地数组改造（choice smoke modulesOff 同款；modules[].enabled
-    // 字段保留、引擎照读的实证）
-    const genModules = DEFAULT_PROMPT_CONFIGS.persona_gen.modules;
-    const offModules = genModules.map(m => (m.id === 'persona_gen_prompt' ? { ...m, enabled: false } : m));
-    const off = assembleMessages(offModules, assemblySources);
-    const offTrace = off.trace.find(t => t.moduleId === 'persona_gen_prompt');
-    const offOk = off.messages.length === 1 && off.messages[0].role === 'system' && offTrace?.note === '模块已停用';
-    const on = assembleMessages(genModules, assemblySources);
-    check('persona 组装：模块开关闭环（停用留痕不注入、启用恢复注入）',
-        offOk && on.messages.length === 2 && on.messages[1].role === 'user');
 }
 
 /** dump 观测口断言（异步——__TT_TOOLKIT__.prompts.dump 按任务返回全文）。 */
@@ -2025,5 +2012,5 @@ export async function runPersonaSmoke(): Promise<void> {
         process.exitCode = 1;
         return;
     }
-    console.info('[persona-smoke] OK：全任务提示词引擎（Record 全键＋choice 17 模块红线/旧数组整键重建默认＋warn/两套 persona 默认/dump 按任务）、锚点目录与提示词的形状契约与跨源接线（策展清单行形·块名——叶名串；N 叶；/回退骨架行形/归属对两端落真实叶/条件叶成文位置·不占声明叶数·不进回退骨架/策展指令交代条件叶例外/definition 非空率 100%/机制挂载段在场/要求 6 归属处落真实键/归属优先级表整段＝catalog 渲染/叶边界段宏位/静态成文一叶一行·行首落真实块/排除半句跨叶互指落真实键/无「不装」半句的叶 0——提示词措辞面归 diff 评审不进机器锁）、yaml 纯函数（分块/围栏·起手词补回判据行形态化——目录现值首叶行正例与散言反例）＋档案叶级解析（叶层缩进取块内首叶·字段内联首叶/1 空格缩进叶不丢·裸列表项与无主续行进无主行·未识别块与未识别叶分开计）＋目录对照判据（漂移叶口径只收目录内块写出的目录外叶——机制挂载块与无主行都不算）、api 客户端形状（请求体两档/SSE 帧状态机/流内上游错误帧真实事故样本/error:null 反向守门/非流式错误帧）、端到端两段链（统一端点请求形状/curator→personaGen 引擎管线/流内错误帧去 prefill 重试＋轮内即学即用＋生成链不反写设置域/学习经组合根写穿设置域/已标记端点起手词摘除/重试仍失败不落标记＋错误 toast 在场/结果落地·策展回退可见——curator 拒答回退内置骨架·标记置位·两段照发）、目录漂移告警（warn 打在档案段收尾·两段实发后恰一条·载荷只有计数与符号名不带档案内文·机制挂载块的叶不进计数）、persona 组装（curator 管线/persona_gen 管线占位符全填、档案段正文零跨段引用「原则 N·要求 N·策展段」、正文「块名·叶名」全落真实键、叶边界段随本次 schema 收敛且行集＝字面量三行、整段逐字节＝收敛成文、模块开关闭环）、全量注入空桶、store 互斥与显式保存点、CHAT_CHANGED 会话感知（lastRun 清空＋开场白重置默认档）、人设写回渲染通道（建档 initPersona 恰一次＋personas/描述符双写落地/两分支各刷一次列表/覆盖选中人设刷描述框＋镜像同步/覆盖非选中人设走 setUserAvatar 静默切换且不碰描述框与镜像）、切聊天取消 in-flight 生成（互斥即刻复位＋结果不误写＋lastRun 清空/取消在运行日志落一条 persona 失败记录且无双记/切聊天落在世界书收集窗口内亦不写回旧会话 lastRun·请求不发出）、壳真钩子（人设 tab 描述符注册 onActivate 且只刷宿主派生快照·编辑现场不动）、覆盖直写（宿主正文与结果框不同也不问·写通道恰一次·成功 toast 恰一条）');
+    console.info('[persona-smoke] OK：全任务提示词引擎（Record 全键＋choice 17 模块红线/旧数组整键重建默认＋warn/两套 persona 默认/dump 按任务）、锚点目录与提示词的形状契约与跨源接线（策展清单行形·块名——叶名串；N 叶；/回退骨架行形/归属对两端落真实叶/条件叶成文位置·不占声明叶数·不进回退骨架/策展指令交代条件叶例外/definition 非空率 100%/机制挂载段在场/要求 6 归属处落真实键/归属优先级表整段＝catalog 渲染/叶边界段宏位/静态成文一叶一行·行首落真实块/排除半句跨叶互指落真实键/无「不装」半句的叶 0——提示词措辞面归 diff 评审不进机器锁）、yaml 纯函数（分块/围栏·起手词补回判据行形态化——目录现值首叶行正例与散言反例）＋档案叶级解析（叶层缩进取块内首叶·字段内联首叶/1 空格缩进叶不丢·裸列表项与无主续行进无主行·未识别块与未识别叶分开计）＋目录对照判据（漂移叶口径只收目录内块写出的目录外叶——机制挂载块与无主行都不算）、api 客户端形状（请求体两档/SSE 帧状态机/流内上游错误帧真实事故样本/error:null 反向守门/非流式错误帧）、端到端两段链（统一端点请求形状/curator→personaGen 引擎管线/流内错误帧去 prefill 重试＋轮内即学即用＋生成链不反写设置域/学习经组合根写穿设置域/已标记端点起手词摘除/重试仍失败不落标记＋错误 toast 在场/结果落地·策展回退可见——curator 拒答回退内置骨架·标记置位·两段照发）、目录漂移告警（warn 打在档案段收尾·两段实发后恰一条·载荷只有计数与符号名不带档案内文·机制挂载块的叶不进计数）、persona 组装（curator 管线/persona_gen 管线占位符全填、档案段正文零跨段引用「原则 N·要求 N·策展段」、正文「块名·叶名」全落真实键、叶边界段随本次 schema 收敛且行集＝字面量三行、整段逐字节＝收敛成文）、全量注入空桶、store 互斥与显式保存点、CHAT_CHANGED 会话感知（lastRun 清空＋开场白重置默认档）、人设写回渲染通道（建档 initPersona 恰一次＋personas/描述符双写落地/两分支各刷一次列表/覆盖选中人设刷描述框＋镜像同步/覆盖非选中人设走 setUserAvatar 静默切换且不碰描述框与镜像）、切聊天取消 in-flight 生成（互斥即刻复位＋结果不误写＋lastRun 清空/取消在运行日志落一条 persona 失败记录且无双记/切聊天落在世界书收集窗口内亦不写回旧会话 lastRun·请求不发出）、壳真钩子（人设 tab 描述符注册 onActivate 且只刷宿主派生快照·编辑现场不动）、覆盖直写（宿主正文与结果框不同也不问·写通道恰一次·成功 toast 恰一条）');
 }

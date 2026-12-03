@@ -38,14 +38,6 @@ export interface ChoiceGenParams {
      * 全部在假管线上跑）。
      */
     debugForceRaw: boolean;
-    /**
-     * 「转场推进」席：每批 count 条里固定占一条（title 固定「转场推进」），
-     * content 由模型按当前剧情**具体**写出跳过的时间段与落点——玩家点它发出
-     * 的就是这段正文，所以它是模型产物，走提示词不走渲染层，也占 count
-     * 名额。现在由提示词四处占位符承接（engine fillPlaceholders），
-     * 席关着＝四处展开为空。
-     */
-    transitionSeat: boolean;
 }
 
 export interface ChoiceDomain {
@@ -66,7 +58,6 @@ export const DEFAULT_GEN_PARAMS: ChoiceGenParams = {
     maxChars: 120,
     clickBehavior: 'fill',
     debugForceRaw: false,
-    transitionSeat: true,
     /** MESSAGE_RECEIVED 自动生成总开关。 */
     autoGenerate: true,
 };
@@ -103,8 +94,6 @@ function normalizeGenParams(raw: Partial<ChoiceGenParams>): ChoiceGenParams {
         maxChars: clampParam(merged.maxChars, GEN_PARAM_LIMITS.maxChars, DEFAULT_GEN_PARAMS.maxChars),
         clickBehavior: merged.clickBehavior === 'append' || merged.clickBehavior === 'send' ? merged.clickBehavior : 'fill',
         debugForceRaw: merged.debugForceRaw === true,
-        // 只有显式 false 才关：旧档无此键、坏值都回落「开」（缺省即有转场席）
-        transitionSeat: merged.transitionSeat !== false,
         // 只有显式 false 才关：旧档无此键、坏值都回落「开」（缺省即自动生成）
         autoGenerate: merged.autoGenerate !== false,
     };

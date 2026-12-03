@@ -2,10 +2,10 @@
  * 提示词子系统类型。
  *
  * 统一单条模块管线：文本模块（规则/任务/格式）与注入模块（人设/角色卡/
- * 世界书/历史/外部搬运）同一条 order 排序——单一排序契约，不分两套列表。
- * 提示词单一真相源＝每套 PromptConfig 自带 modules[]，无工作副本无快照
- * 双份。编辑面已删——模板内置在代码（defaults），
- * 引擎照常读 modules；enabled 字段保留（引擎行为面）。
+ * 世界书/历史/外部搬运）同一条数组序求值——数组序即行为序，无排序无
+ * 启停面。提示词单一真相源＝每套 PromptConfig 自带 modules[]，无工作
+ * 副本无快照双份。编辑面已删——模板内置在代码（defaults），引擎照常读
+ * modules。
  */
 
 /** 消息角色三态（不拼单段塞单条消息——role 结构是架构约束）。 */
@@ -62,20 +62,18 @@ export type PersonaInjectionSource = (typeof PERSONA_INJECTION_SOURCES)[number];
 /** choice 任务的注入源（persona 源之外的全部——engine 分流判别用）。 */
 export type ChoiceInjectionSource = Exclude<InjectionSource, PersonaInjectionSource>;
 
-/** 文本模块：用户可编辑的规则/任务/格式文本。 */
+/** 文本模块：规则/任务/格式文本（模板内置在代码，无编辑面）。 */
 export interface TextModule {
     kind: 'text';
     id: string;
     name: string;
     role: PromptRole;
-    order: number;
-    enabled: boolean;
     content: string;
 }
 
 /**
- * 注入模块：内容来自运行时上下文，不可编辑文本。模块的启停与排序仅
- * 引擎行为面消费（默认模板内置；无编辑 UI）。
+ * 注入模块：内容来自运行时上下文，不可编辑文本（默认模板内置；无
+ * 编辑 UI，无启停与排序面）。
  * external_slot 源带哪些槽位由全自动收集决定（sources 层枚举宿主
  * extension_prompts 非空槽位），与模块定义解耦。
  */
@@ -84,8 +82,6 @@ export interface InjectModule {
     id: string;
     name: string;
     role: PromptRole;
-    order: number;
-    enabled: boolean;
     source: InjectionSource;
 }
 

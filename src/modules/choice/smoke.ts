@@ -77,7 +77,6 @@ function syntheticSources(): AssemblySources {
         count: 4,
         minChars: 10,
         maxChars: 60,
-        transitionSeat: false,
     };
 }
 
@@ -86,7 +85,7 @@ function syntheticSources(): AssemblySources {
 // ---------------------------------------------------------------------------
 /**
  * 1) gen 落档口径：数值键钳制（值域单源 GEN_PARAM_LIMITS，normalize 与
- * 设置页控件同源）＋转场席开关。读写任一通道的防线松动都在这里红。
+ * 设置页控件同源）。读写任一通道的防线松动都在这里红。
  */
 function runGenParamChecks(): void {
     // gen 数值键钳制（值域单源 GEN_PARAM_LIMITS，normalize 与设置页控件同源）：
@@ -106,18 +105,6 @@ function runGenParamChecks(): void {
         `count=${clamped.count} min=${clamped.minChars} max=${clamped.maxChars} 非数恢复=${nonNumberRecovered}`,
     );
 
-    // 转场席开关：缺省开（旧档无键回落开）、只有显式 false 才关、非布尔坏值
-    // 回落开、关后可重开——席是模型产物（提示词承接），这里只锁开关的落档口径
-    choiceStorage.writeDomain(d => { d.gen.transitionSeat = false; });
-    const seatOff = choiceStorage.readDomain().gen.transitionSeat === false;
-    choiceStorage.writeDomain(d => { (d.gen as unknown as Record<string, unknown>).transitionSeat = 'no'; });
-    const seatBadBackOn = choiceStorage.readDomain().gen.transitionSeat === true;
-    choiceStorage.updateGenParams({ transitionSeat: DEFAULT_GEN_PARAMS.transitionSeat });
-    check(
-        '转场席开关：显式 false 关、非布尔坏值回落开、关后可重开、缺省开',
-        DEFAULT_GEN_PARAMS.transitionSeat === true && seatOff && seatBadBackOn && choiceStorage.readDomain().gen.transitionSeat === true,
-        `显式关=${String(seatOff)} 坏值回开=${String(seatBadBackOn)} 缺省=${String(DEFAULT_GEN_PARAMS.transitionSeat)}`,
-    );
 }
 
 /** 发送面捕获桩（scripts/smoke.mjs 注入；装卸与 DOM 形态理由见该文件）。 */
@@ -617,7 +604,7 @@ function runAssemblyChecks(): string {
     // （段标签/占位符/退役符号/条数基数）与行为面。
     const fewShot = config.modules.find(m => m.id === 'few_shot');
     const fewShotCount = fewShot && fewShot.kind === 'text' ? (fewShot.content.match(/"title":/g) ?? []).length : 0;
-    check('few-shot 输出示例为 4 条（与恰好 N 条同基数；写法对照段另计）', fewShotCount === 4, `条数=${fewShotCount}`);
+    check('few-shot 输出示例为 5 条（4 方向＋1 转场席，与恰好 N 条同基数；写法对照段另计）', fewShotCount === 5, `条数=${fewShotCount}`);
     // aim 已随输出契约退役：模板两面（示例与格式声明）零 "aim":——模板重新
     // 引入该键即翻红
     const fewShotAimCount = fewShot && fewShot.kind === 'text' ? (fewShot.content.match(/"aim":/g) ?? []).length : 0;
@@ -632,14 +619,6 @@ function runAssemblyChecks(): string {
     );
     check('任务指令收尾为 user 角色', result.messages[result.messages.length - 1]?.role === 'user');
     check('trace 全模块覆盖', result.trace.length === config.modules.length);
-
-    // 外部槽位注入单步链路已由上方「非空即带」覆盖；再验证模块级启停
-    // 开关的优先权：关掉 external 模块后即便 sources 供给也不注入
-    // （modules[].enabled 保留的实证——引擎行为面，非 UI 面）
-    const modulesOff = config.modules.map(m => (m.id === 'inject_external_slot' ? { ...m, enabled: false } : m));
-    const offResult = assembleMessages(modulesOff, sources);
-    const extTrace = offResult.trace.find(t => t.moduleId === 'inject_external_slot');
-    check('模块开关优先（关掉后不注入）', extTrace?.injected === false, `note=${extTrace?.note ?? '（无 trace）'}`);
 
     const traceText = renderTraceCompact(result);
     console.info(`[choice-smoke] trace: ${traceText}`);
@@ -1125,6 +1104,7 @@ const RECOVERY_VALID_JSON = JSON.stringify({ options: [
     { title: '推门而入', content: '你推开门，走进昏暗的房间。' },
     { title: '转身离开', content: '你转身离开，脚步声在走廊里回荡。' },
     { title: '敲三下', content: '你抬手在门板上敲了三下，等待回应。' },
+    { title: '转场推进', content: '翌日清晨，天色刚亮。' },
 ] });
 
 /**
@@ -1175,11 +1155,9 @@ async function runReasoningRecoveryChecks(): Promise<void> {
     }
 
     // ③④⑤ 端到端（generateOptions 管线，stub 形态仿 runRunlogChecks 的 partial 用例）。
-    // 这里只考空正文失败面，转场席关掉——样本无席，开着会多出一次席位补发把
-    // fetch 计数打乱（席的补发归 runTransitionSeatChecks）
+    // 这里只考空正文失败面；样本带席（席无条件整理）——席的专测归 runTransitionSeatChecks
     const savedEndpoints = readApiDomain();
     const savedProfilesJson = JSON.stringify(readTaskProfiles());
-    choiceStorage.updateGenParams({ transitionSeat: false });
     const endpoint = savedEndpoints[0] ?? createEndpoint('回收冒烟端点');
     if (savedEndpoints.length === 0) writeApiDomain([endpoint]);
     setChoiceProfile(endpoint.id, endpoint.models[0] ?? 'recovery-model');
@@ -1201,9 +1179,9 @@ async function runReasoningRecoveryChecks(): Promise<void> {
         await generateOptions();
         const stored3 = readFloorOptions(latestAssistantFloorIndex() ?? -1);
         const rec3 = runlog.records[0];
-        check('端到端：正文空＋思维链有 JSON → 回收成功（不补发：fetch 恰 1 次）、3 条落档、记录 ok＋recovery=reasoning＋解析路径 json',
-            calls3 === 1 && store.phase === 'idle' && stored3?.options.length === 3
-            && rec3?.ok === true && rec3?.recovery === 'reasoning' && rec3?.parsePath === 'json' && rec3?.optionCount === 3,
+        check('端到端：正文空＋思维链有 JSON → 回收成功（不补发：fetch 恰 1 次）、4 条落档、记录 ok＋recovery=reasoning＋解析路径 json',
+            calls3 === 1 && store.phase === 'idle' && stored3?.options.length === 4
+            && rec3?.ok === true && rec3?.recovery === 'reasoning' && rec3?.parsePath === 'json' && rec3?.optionCount === 4,
             `calls=${calls3} phase=${store.phase} stored=${stored3?.options.length ?? 0} rec=${JSON.stringify(rec3 && { ok: rec3.ok, rc: rec3.recovery, p: rec3.parsePath, n: rec3.optionCount })}`);
 
         // ④ 正文空＋思维链无 JSON → 补发一次成功
@@ -1220,9 +1198,9 @@ async function runReasoningRecoveryChecks(): Promise<void> {
         const stored4 = readFloorOptions(latestAssistantFloorIndex() ?? -1);
         const [rec4a, rec4b] = runlog.records;
         check('端到端：正文空＋思维链无可回收 JSON → 同配置补发一次（fetch 恰 2 次）成功；首发记录翻失败留痕「补发」、补发记录 recovery=resend',
-            calls4 === 2 && store.phase === 'idle' && stored4?.options.length === 3 && runlog.records.length === 2
+            calls4 === 2 && store.phase === 'idle' && stored4?.options.length === 4 && runlog.records.length === 2
             && rec4a?.ok === false && (rec4a?.error ?? '').includes('补发') && rec4a?.recovery === undefined
-            && rec4b?.ok === true && rec4b?.recovery === 'resend' && rec4b?.optionCount === 3,
+            && rec4b?.ok === true && rec4b?.recovery === 'resend' && rec4b?.optionCount === 4,
             `calls=${calls4} phase=${store.phase} stored=${stored4?.options.length ?? 0} recs=${runlog.records.map(r => `${String(r.ok)}/${r.recovery ?? '-'}`).join('|')}`);
 
         // ⑤ 两次都空 → 报错指名真因，两条都失败，恰补发一次
@@ -1241,7 +1219,6 @@ async function runReasoningRecoveryChecks(): Promise<void> {
             `calls=${calls5} phase=${store.phase} error=${(store.error ?? '').slice(0, 60)} recs=${runlog.records.map(r => `${String(r.ok)}/${(r.error ?? '').slice(0, 10)}`).join('|')}`);
     } finally {
         globalThis.fetch = originalFetch;
-        choiceStorage.updateGenParams({ transitionSeat: DEFAULT_GEN_PARAMS.transitionSeat });
         writeTaskProfiles(JSON.parse(savedProfilesJson) as TaskProfilesDomain);
         if (savedEndpoints.length === 0) writeApiDomain([]);
         store.$reset();
@@ -1262,36 +1239,20 @@ async function runTransitionSeatChecks(): Promise<void> {
         { title: '转身离开', content: '你转身离开，脚步声在走廊里回荡。' },
     ];
 
-    // ① 整理器纯函数面
-    const moved = applyTransitionSeat([styles[0]!, seat('翌日清晨。'), styles[1]!], true);
+    // ① 整理器纯函数面（席无条件生效）
+    const moved = applyTransitionSeat([styles[0]!, seat('翌日清晨。'), styles[1]!]);
     check('转场席整理：在场（title 两侧空白也算）→ 移到末位、其余保序、seat=ok',
         moved.seat === 'ok' && moved.options.map(o => o.title.trim()).join(',') === '推门而入,转身离开,转场推进' && moved.duplicates === 0,
         `titles=${moved.options.map(o => o.title).join(',')}`);
-    const dup = applyTransitionSeat([seat('第一条'), styles[0]!, seat('第二条')], true);
+    const dup = applyTransitionSeat([seat('第一条'), styles[0]!, seat('第二条')]);
     check('转场席整理：两条席 → 只留首条在末位、duplicates=1',
         dup.seat === 'ok' && dup.options.length === 2 && dup.options[1]?.content === '第一条' && dup.duplicates === 1,
         `n=${dup.options.length} last=${dup.options[1]?.content} dup=${dup.duplicates}`);
-    const missing = applyTransitionSeat(styles, true);
+    const missing = applyTransitionSeat(styles);
     check('转场席整理：缺席 → seat=missing、原样不造席（造出来只能是套话）',
         missing.seat === 'missing' && missing.options === styles && missing.duplicates === 0,
         `seat=${missing.seat}`);
-    const off = applyTransitionSeat([styles[0]!, seat('翌日清晨。')], false);
-    check('转场席整理：席关着 → 原样返回 seat=off（模型写了也不动）',
-        off.seat === 'off' && off.options.length === 2 && off.options[1]?.title === ' 转场推进 ',
-        `seat=${off.seat}`);
-
-    // ② 组装面：四处占位符开合
-    const config = DEFAULT_PROMPT_CONFIGS.choice;
-    const textOf = (r: { messages: Array<{ content: string }> }): string => r.messages.map(m => m.content).join('\n');
-    const onText = textOf(assembleMessages(config.modules, { ...syntheticSources(), transitionSeat: true }));
-    check('转场席开：规则 9 独占一行＋规则 7 点名席位＋few-shot 末元素＋输出契约一句＋生成指令半句 全在场、占位符零残留',
-        /\n9\. 「转场推进」恰有一条：/.test(onText) && onText.includes('{"title": "转场推进", "content": "翌日黄昏') && onText.includes('其中恰有一条 title 为「转场推进」。') && onText.includes('另写一条「转场推进」') && onText.includes('剩下一条是「转场推进」（规则 9）') && !onText.includes('{{'),
-        `rule9=${String(/\n9\. 「转场推进」恰有一条：/.test(onText))} ex=${String(onText.includes('{"title": "转场推进", "content": "翌日黄昏'))}`);
-    const offText = textOf(assembleMessages(config.modules, { ...syntheticSources(), transitionSeat: false }));
-    check('转场席关：四处展开为空（全文无「转场推进」）、占位符零残留',
-        !offText.includes('转场推进') && !offText.includes('{{'));
-
-    // ③ 端到端（stub 形态仿 runReasoningRecoveryChecks）
+    // ② 端到端（stub 形态仿 runReasoningRecoveryChecks）
     const savedEndpoints = readApiDomain();
     const savedProfilesJson = JSON.stringify(readTaskProfiles());
     const endpoint = savedEndpoints[0] ?? createEndpoint('转场席冒烟端点');
@@ -1304,7 +1265,6 @@ async function runTransitionSeatChecks(): Promise<void> {
     const sseOf = (json: string): Response => sseResponseOf([frameOf({ content: json }), frameOf({ content: '' }, 'stop'), 'data: [DONE]\n\n']);
     try {
         // 漏席 → 补发一次成功：首发记录翻失败留痕、补发记录 recovery=resend、席位落末位
-        choiceStorage.updateGenParams({ transitionSeat: true });
         runlog.clear();
         let callsA = 0;
         globalThis.fetch = (async () => {
@@ -1349,23 +1309,8 @@ async function runTransitionSeatChecks(): Promise<void> {
             callsC === 1 && store.phase === 'idle' && storedC?.options.length === 2 && storedC.options[1]?.content === '第一条',
             `calls=${callsC} stored=${storedC?.options.map(o => o.content).join(',') ?? '-'}`);
 
-        // 席关着 → 模型写了也不动、不补发
-        choiceStorage.updateGenParams({ transitionSeat: false });
-        runlog.clear();
-        let callsD = 0;
-        globalThis.fetch = (async () => {
-            callsD++;
-            return sseOf(jsonOf([seat('翌日清晨。'), styles[0]!]));
-        }) as unknown as typeof fetch;
-        store.$reset();
-        await generateOptions();
-        const storedD = readFloorOptions(latestAssistantFloorIndex() ?? -1);
-        check('端到端：席关着 → 模型写了席也原样保序落档、不补发（fetch 恰 1 次）',
-            callsD === 1 && store.phase === 'idle' && storedD?.options.length === 2 && storedD.options[0]?.title === '转场推进',
-            `calls=${callsD} stored=${storedD?.options.map(o => o.title).join(',') ?? '-'}`);
     } finally {
         globalThis.fetch = originalFetch;
-        choiceStorage.updateGenParams({ transitionSeat: DEFAULT_GEN_PARAMS.transitionSeat });
         writeTaskProfiles(JSON.parse(savedProfilesJson) as TaskProfilesDomain);
         if (savedEndpoints.length === 0) writeApiDomain([]);
         store.$reset();

@@ -2,14 +2,13 @@
  * 默认模板的模块装配（三任务：choice 选项生成＋persona 两段——策展/填充）。
  * 模板正文与目录派生原语在 default-texts.ts。
  *
- * 这里只回答「哪些模块、什么 order、启不启用」：正文改版要逐字斟酌，装配
- * 改动是拖块调序，两件事混在一处时，改装配要在一屏提示词里找落点，改正文
- * 又容易顺手碰走 order。
+ * 这里只回答「哪些模块、按什么顺序」：正文改版要逐字斟酌，装配改动是
+ * 拖块调序，两件事混在一处时，改装配要在一屏提示词里找落点，改正文又容
+ * 易顺手碰走顺序。
  *
- * order 分段：注入类 10-94（任务定义 10 → 人设 20 … 外部槽位 94），
- * 规则/格式类 110-140（示例 → 写作规则 → 输出契约 → 生成指令收尾）。
- * 数组次序不按 order 排：行为排序由引擎按 order 做，数组次序不承载
- * 行为，保持出厂形态即可。
+ * 数组序即行为序：注入类在前（任务定义 → 人设 … 外部槽位收注入），
+ * 规则/格式类在后（示例 → 写作规则 → 输出契约 → 生成指令收尾），
+ * 保持出厂形态即可。
  */
 import {
     CHOICE_CORE_RULES_TEXT,
@@ -45,8 +44,6 @@ export const DEFAULT_PROMPT_CONFIGS: Record<TaskKey, PromptConfig> = {
                 id: 'task',
                 name: '任务定义',
                 role: 'system',
-                order: 10,
-                enabled: true,
                 content: CHOICE_TASK_TEXT,
             },
             {
@@ -54,8 +51,6 @@ export const DEFAULT_PROMPT_CONFIGS: Record<TaskKey, PromptConfig> = {
                 id: 'inject_persona',
                 name: '用户人设',
                 role: 'system',
-                order: 20,
-                enabled: true,
                 source: 'persona',
             },
             {
@@ -63,8 +58,6 @@ export const DEFAULT_PROMPT_CONFIGS: Record<TaskKey, PromptConfig> = {
                 id: 'inject_char_description',
                 name: '角色描述',
                 role: 'system',
-                order: 30,
-                enabled: true,
                 source: 'char_description',
             },
             {
@@ -72,8 +65,6 @@ export const DEFAULT_PROMPT_CONFIGS: Record<TaskKey, PromptConfig> = {
                 id: 'inject_char_personality',
                 name: '角色性格',
                 role: 'system',
-                order: 40,
-                enabled: true,
                 source: 'char_personality',
             },
             {
@@ -81,8 +72,6 @@ export const DEFAULT_PROMPT_CONFIGS: Record<TaskKey, PromptConfig> = {
                 id: 'inject_char_scenario',
                 name: '故事背景',
                 role: 'system',
-                order: 50,
-                enabled: true,
                 source: 'char_scenario',
             },
             {
@@ -90,8 +79,6 @@ export const DEFAULT_PROMPT_CONFIGS: Record<TaskKey, PromptConfig> = {
                 id: 'inject_wi_before',
                 name: '世界书（前）',
                 role: 'system',
-                order: 60,
-                enabled: true,
                 source: 'world_info_before',
             },
             {
@@ -99,8 +86,6 @@ export const DEFAULT_PROMPT_CONFIGS: Record<TaskKey, PromptConfig> = {
                 id: 'inject_wi_depth_before',
                 name: '世界书（深）',
                 role: 'system',
-                order: 70,
-                enabled: true,
                 source: 'wi_depth_before',
             },
             {
@@ -108,8 +93,6 @@ export const DEFAULT_PROMPT_CONFIGS: Record<TaskKey, PromptConfig> = {
                 id: 'inject_chat_history',
                 name: '聊天历史',
                 role: 'system',
-                order: 80,
-                enabled: true,
                 source: 'chat_history',
             },
             {
@@ -117,8 +100,6 @@ export const DEFAULT_PROMPT_CONFIGS: Record<TaskKey, PromptConfig> = {
                 id: 'inject_wi_depth_after',
                 name: '世界书（浅）',
                 role: 'system',
-                order: 90,
-                enabled: true,
                 source: 'wi_depth_after',
             },
             {
@@ -126,8 +107,6 @@ export const DEFAULT_PROMPT_CONFIGS: Record<TaskKey, PromptConfig> = {
                 id: 'inject_wi_after',
                 name: '世界书（后）',
                 role: 'system',
-                order: 92,
-                enabled: true,
                 source: 'world_info_after',
             },
             {
@@ -138,17 +117,13 @@ export const DEFAULT_PROMPT_CONFIGS: Record<TaskKey, PromptConfig> = {
                 id: 'inject_external_slot',
                 name: '外部注入搬运',
                 role: 'system',
-                order: 94,
-                enabled: true,
                 source: 'external_slot',
             },
             {
                 kind: 'text',
                 id: 'few_shot',
-                name: '示例（可关）',
+                name: '示例',
                 role: 'system',
-                order: 110,
-                enabled: true,
                 content: CHOICE_FEW_SHOT_TEXT,
             },
             {
@@ -156,8 +131,6 @@ export const DEFAULT_PROMPT_CONFIGS: Record<TaskKey, PromptConfig> = {
                 id: 'core_rules',
                 name: '写作规则',
                 role: 'system',
-                order: 120,
-                enabled: true,
                 content: CHOICE_CORE_RULES_TEXT,
             },
             {
@@ -165,8 +138,6 @@ export const DEFAULT_PROMPT_CONFIGS: Record<TaskKey, PromptConfig> = {
                 id: 'output_format',
                 name: '输出契约',
                 role: 'system',
-                order: 130,
-                enabled: true,
                 content: CHOICE_OUTPUT_FORMAT_TEXT,
             },
             {
@@ -174,8 +145,6 @@ export const DEFAULT_PROMPT_CONFIGS: Record<TaskKey, PromptConfig> = {
                 id: 'task_instruction',
                 name: '生成指令',
                 role: 'user',
-                order: 140,
-                enabled: true,
                 content: CHOICE_TASK_INSTRUCTION_TEXT,
             },
         ],
@@ -191,8 +160,6 @@ export const DEFAULT_PROMPT_CONFIGS: Record<TaskKey, PromptConfig> = {
                 id: 'inject_persona_wi',
                 name: '世界书参考',
                 role: 'system',
-                order: 20,
-                enabled: true,
                 source: 'persona_wi',
             },
             {
@@ -200,8 +167,6 @@ export const DEFAULT_PROMPT_CONFIGS: Record<TaskKey, PromptConfig> = {
                 id: 'curator_prompt',
                 name: '策展指令',
                 role: 'user',
-                order: 30,
-                enabled: true,
                 content: PERSONA_CURATOR_PROMPT,
             },
         ],
@@ -215,8 +180,6 @@ export const DEFAULT_PROMPT_CONFIGS: Record<TaskKey, PromptConfig> = {
                 id: 'inject_persona_wi',
                 name: '世界书参考',
                 role: 'system',
-                order: 20,
-                enabled: true,
                 source: 'persona_wi',
             },
             {
@@ -224,8 +187,6 @@ export const DEFAULT_PROMPT_CONFIGS: Record<TaskKey, PromptConfig> = {
                 id: 'persona_gen_prompt',
                 name: '生成指令',
                 role: 'user',
-                order: 30,
-                enabled: true,
                 content: PERSONA_GEN_PROMPT,
             },
         ],

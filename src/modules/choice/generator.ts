@@ -114,7 +114,6 @@ export async function assembleCurrent(): Promise<{ dumpText: string; messages: A
         count: gen.count,
         minChars: gen.minChars,
         maxChars: gen.maxChars,
-        transitionSeat: gen.transitionSeat,
     });
     const result = assembleMessages(config.modules, sources);
     return { dumpText: renderDump(result, undefined, resolveJailbreakMessages()), messages: result.messages, trace: result.trace };
@@ -205,19 +204,19 @@ export async function generateOptions(): Promise<void> {
                 if (resent.report.options.length > 0) runlogStore.enrich(resent.runId, { recovery: 'resend' });
                 outcome = resent;
             }
-            // 「转场推进」席（设置开着时）：模型漏写→同配置补发一次——席位是
+            // 「转场推进」席（无条件）：模型漏写→同配置补发一次——席位是
             // 模型产物（content 要具体到当前剧情），本层造不出来；补发仍缺就
             // 按已有的风格选项展示（不为一条席把整批可用选项扣下），日志里
             // optionTitles 不见「转场推进」即缺席。在场则移到末位、重复席丢弃。
-            if (gen.transitionSeat && outcome.report.options.length > 0) {
-                let seated = applyTransitionSeat(outcome.report.options, true);
+            if (outcome.report.options.length > 0) {
+                let seated = applyTransitionSeat(outcome.report.options);
                 if (seated.seat === 'missing') {
                     runlogStore.markFailed(outcome.runId, `缺「${TRANSITION_SEAT_TITLE}」席（${outcome.report.options.length} 条全为风格选项），已自动补发一次`);
                     console.warn(`[tt-toolkit][choice] 缺「${TRANSITION_SEAT_TITLE}」席（run#${outcome.runId}），同配置补发一次`);
                     const resent = await attempt();
                     if (resent.report.options.length > 0) runlogStore.enrich(resent.runId, { recovery: 'resend' });
                     outcome = resent;
-                    seated = applyTransitionSeat(resent.report.options, true);
+                    seated = applyTransitionSeat(resent.report.options);
                 }
                 if (seated.seat === 'missing') console.warn(`[tt-toolkit][choice] 补发仍缺「${TRANSITION_SEAT_TITLE}」席：按 ${outcome.report.options.length} 条风格选项展示`);
                 report = { ...outcome.report, options: seated.options };

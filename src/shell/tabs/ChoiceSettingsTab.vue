@@ -11,10 +11,6 @@
         <input :checked="settings.gen.autoGenerate" type="checkbox" @change="onAutoToggle">
         <span>AI 回复后自动生成选项</span>
       </label>
-      <label class="tt-check-row">
-        <input :checked="settings.gen.transitionSeat" type="checkbox" @change="onSeatToggle">
-        <span>每批固定一条「转场推进」（占一条，内容由模型按当前剧情写）</span>
-      </label>
       <TTField label="每次生成条数">
         <input class="tt-ctrl" :value="settings.gen.count" type="number" :min="GEN_PARAM_LIMITS.count.min" :max="GEN_PARAM_LIMITS.count.max" @change="settings.updateGen({ count: clampInt($event, GEN_PARAM_LIMITS.count, DEFAULT_GEN_PARAMS.count) })">
       </TTField>
@@ -51,10 +47,6 @@ function onBehaviorChange(event: Event): void {
 
 function onAutoToggle(event: Event): void {
     settings.updateGen({ autoGenerate: (event.target as HTMLInputElement).checked });
-}
-
-function onSeatToggle(event: Event): void {
-    settings.updateGen({ transitionSeat: (event.target as HTMLInputElement).checked });
 }
 
 /** 控件取值钳制：值域对象（GEN_PARAM_LIMITS）直入，非数回落默认。 */

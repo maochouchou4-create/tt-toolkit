@@ -21,7 +21,7 @@
  * 席位整理 applyTransitionSeat：「转场推进」席是 count 条里固定的一条
  * （title 固定、content 模型具体写），模型放哪由它——整理成末位一条：
  * 缺席如实报 missing 交上层补发，本层不造席（造出来只能是套话，玩家点
- * 下去发的就是它）。
+ * 下去发的就是它）。席无条件生效（开关已退役）。
  * 纯函数：畸形输入的回退行为可确定性触发与断言（冒烟判据）。
  */
 
@@ -46,18 +46,17 @@ export interface ParseReport {
 /** 「转场推进」席整理结果：off＝席关着原样；ok＝在场（已移到末位）；missing＝缺席。 */
 export interface TransitionSeatResult {
     options: ParsedOption[];
-    seat: 'off' | 'ok' | 'missing';
+    seat: 'ok' | 'missing';
     /** 被判为重复席而丢弃的条数（模型写了两条以上转场；正常 0）。 */
     duplicates: number;
 }
 
 /**
- * 席位整理（纯函数）：title 去空白后恰为「转场推进」的算席。开着时首条
- * 移到末位（玩家在固定位置找它）、多余的重复席丢弃；关着时原样返回。
+ * 席位整理（纯函数）：title 去空白后恰为「转场推进」的算席。首条移到
+ * 末位（玩家在固定位置找它）、多余的重复席丢弃。
  * 不改 content——它是模型产物，原样进存档、原样发给宿主。
  */
-export function applyTransitionSeat(options: ParsedOption[], seatOn: boolean): TransitionSeatResult {
-    if (!seatOn) return { options, seat: 'off', duplicates: 0 };
+export function applyTransitionSeat(options: ParsedOption[]): TransitionSeatResult {
     const seats = options.filter(o => o.title.trim() === TRANSITION_SEAT_TITLE);
     if (seats.length === 0) return { options, seat: 'missing', duplicates: 0 };
     const rest = options.filter(o => o.title.trim() !== TRANSITION_SEAT_TITLE);
