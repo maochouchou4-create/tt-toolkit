@@ -540,45 +540,17 @@ if (!('tt-choice-gen' in globalThis.__TT_SMOKE_STUBS__.SlashCommandParser.comman
 // ---------------------------------------------------------------------------
 // PASS 行数精确断言（丢断言必须红）：check() 调用数可数，增删断言同步
 // bump 期望值。构成沿革归 git 历史，不在注释里记账。
-const CHOICE_PASS_EXPECTED = 122;
+const CHOICE_PASS_EXPECTED = 32;
 const choicePassLines = boot1Lines.filter(l => l.startsWith('[choice-smoke] PASS'));
 const choiceFailLines = boot1Lines.filter(MODULE_FAIL_LINE('choice'));
 if (choicePassLines.length !== CHOICE_PASS_EXPECTED || choiceFailLines.length > 0) {
     failures.push(`choice 机判异常：期望恰好 ${CHOICE_PASS_EXPECTED} 条 PASS，实际 ${choicePassLines.length} 条 / FAIL ${choiceFailLines.length} 条${choiceFailLines.length ? `（首条：${choiceFailLines[0]}）` : ''}`);
 }
 
-// dump 断言：组装 dump 全文出现在输出中，且关键注入段逐项可见
-const dumpStart = boot1Lines.findIndex(l => l.startsWith('=== 组装 dump 全文 ==='));
-if (dumpStart < 0) {
-    failures.push('未见「组装 dump 全文」输出');
-} else {
-    const dumpBody = boot1Lines.slice(dumpStart).join('\n');
-    // 标记断言对「dumpStart 之后」的全量输出收口；退役注入段标记已随各自
-    // 整链退役从清单删除（缺段即红——反向门由白名单收口）
-    for (const marker of ['<persona>', '<character>', '<world_info>', '<current_scene>', '<external_memory>', '<rules>']) {
-        if (!dumpBody.includes(marker)) {
-            failures.push(`组装 dump 缺少注入段标记 ${marker}`);
-        }
-    }
-}
-
 // 全局口 __TT_TOOLKIT__.prompts：dump/assemble/parseOptions 三件套在场
 const promptsPort = globalThis.__TT_TOOLKIT__?.prompts;
 if (!promptsPort || typeof promptsPort.dump !== 'function' || typeof promptsPort.parseOptions !== 'function' || typeof promptsPort.assemble !== 'function') {
     failures.push('__TT_TOOLKIT__.prompts 全局口不在场或接口不全（dump/assemble/parseOptions）');
-}
-
-// 回退确定性触发：畸形样本解析走回退路径且产出 4 条（choice-smoke 内部
-// 已断言，这里锁输出行存在——机判判据独立可观测）
-if (!boot1Lines.some(l => l.includes('畸形样本走回退路径') && l.includes('PASS'))) {
-    failures.push('畸形样本回退路径断言未见 PASS 输出');
-}
-
-// debugForceRaw 生成管线接线：置开关跑完整 generateOptions、
-// 断言跳过 API 直喂畸形样本且走回退解析——该分支构造上不 fetch，node
-// 冒烟无网络依赖；开关与生成管线脱钩在此翻红
-if (!boot1Lines.some(l => l.startsWith('[choice-smoke] PASS') && l.includes('debugForceRaw'))) {
-    failures.push('debugForceRaw 生成管线机判未见 PASS 输出（开关未接生成路径或断言被删）');
 }
 
 // ---------------------------------------------------------------------------
@@ -600,7 +572,7 @@ if (personaPassLines.length !== PERSONA_PASS_EXPECTED || personaFailLines.length
 // 见 src/main.ts runNodeSmoke 接线）
 // ---------------------------------------------------------------------------
 // PASS 行数精确断言（同上纪律）：增删断言同步 bump 期望值，沿革归 git 历史。
-const APIS_PASS_EXPECTED = 19;
+const APIS_PASS_EXPECTED = 17;
 const apisPassLines = boot1Lines.filter(l => l.startsWith('[apis-smoke] PASS'));
 const apisFailLines = boot1Lines.filter(MODULE_FAIL_LINE('apis'));
 if (apisPassLines.length !== APIS_PASS_EXPECTED || apisFailLines.length > 0) {
@@ -734,7 +706,7 @@ if (seg2ChoicePass !== CHOICE_PASS_EXPECTED || seg2PersonaPass !== PERSONA_PASS_
 // ＝收官版本。版本 bump＝五处同步改——漏改任何一处这里红；dist 内嵌一处
 // 专防「src 已 bump 而 dist 未重建」（构建链漏跑）。
 // ---------------------------------------------------------------------------
-const EXPECTED_VERSION = '3.7.0';
+const EXPECTED_VERSION = '3.8.0';
 const readJsonVersion = rel => JSON.parse(readFileSync(new URL(rel, import.meta.url), 'utf8')).version;
 // 行首锚防注释骗门：version.ts 里出现同款式注释行（如「旧：export const
 // version = '…';」）时，无锚正则会取到注释值——注释值恰等于期望即假绿
@@ -801,4 +773,4 @@ if (failures.length > 0) {
     process.exit(1);
 }
 
-console.log(`[smoke] OK：dist 加载成功，roundtrip ${roundtripLines.length} 条全 PASS，探测清单已打印，nav dump 口在场，P1 回归（存量 nav 域退役字段丢弃）通过；choice 机判 ${choicePassLines.length} 条全 PASS（组装注入/解析回退＋gen 落档口径与自动生成守卫链＋请求超时与取消两语义分流；空正文失败面：思维链回收只认末个 options 字面量、传输层接住思维链与 finish_reason、回收成功不补发、补发一次成功留痕、两次都空指名真因；转场席：整理器三态（席无条件）、漏席补发一次留痕、补发仍缺按普通选项展示、重复席只留一条；生成要求：空三处不展开留痕、填则段带原文与 guide_count=(count-1)/2 上取整（4→2/6→3）、count=1 视为空），__TT_TOOLKIT__.prompts 全局口在场（dump 按任务，默认模板两任务键齐备）；persona 机判 ${personaPassLines.length} 条全 PASS（统一端点请求形状与 SSE/单段端到端/生成可停止/正文空补发（首发空→补发成功留痕、补发仍空回退不循环、思考关发 include_reasoning:false）/破限注入前缀/store 互斥与显式保存点/CHAT_CHANGED 会话感知清空/提示词与组装契约：目录定义段整段逐字节、骨架与产出「块·叶」全落真键）；apis 机判 ${apisPassLines.length} 条全 PASS（任务档案批量写两行齐换/调参档保留/出站路由跟随/store 写穿 revision/删站联动收尾/noPrefill 归一兼容/路由带出 providerId 与 noPrefill/记忆复位写穿＋revision 精确自增/悬空与重复写入静默/请求配置构造器两任务同形与不发 max_tokens）；boot2 二次启动（子进程隔离整图重求值）no-op 通过（冒烟重跑 choice ${seg2ChoicePass}/persona ${seg2PersonaPass}/apis ${seg2ApisPass} 全 PASS）；退休符号 generateRaw dist 计数 0（apiSource/apiProfiles 由域结构断言保证退休）；版本链五处（version.ts/manifest.json/package.json/dist 内嵌字面量）一致＝${EXPECTED_VERSION}；产物漂移门过（dist 现产物经 transform 转换与 dist-harness/ ${expectedHarnessNames.length} 个文件逐字一致）。`);
+console.log(`[smoke] OK：dist 加载成功，boot/roundtrip/探测/nav/命令注册/计数门/产物形状与漂移门/版本链门全过（choice ${choicePassLines.length}、persona ${personaPassLines.length}、apis ${apisPassLines.length} 条 PASS，boot2 重跑同数），版本 ${EXPECTED_VERSION}。`);

@@ -53,6 +53,6 @@ export function initChoiceMinimal(): void {
 
 /** 组装结果原始形态（排障口 assemble 探针的实现在此，choice 任务专用）。 */
 export { assembleCurrent } from './generator';
-export { parseOptions, DEBUG_MALFORMED_RAW } from './parse';
+export { parseOptions } from './parse';
 export { useChoiceSettingsStore } from './settings';
 export { DEFAULT_GEN_PARAMS, GEN_PARAM_LIMITS, type ChoiceGenParams } from './api';

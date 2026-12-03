@@ -8,7 +8,7 @@
  */
 import { toolkitGlobalPort } from '@/global-port';
 import { dumpStorage } from '@/storage/debug';
-import { assembleCurrent, parseOptions, DEBUG_MALFORMED_RAW } from '@/modules/choice';
+import { assembleCurrent, parseOptions } from '@/modules/choice';
 import { dumpPersonaTask } from '@/modules/persona';
 import { TASK_KEYS, type TaskKey } from '@/prompts';
 import { version } from '@/version';
@@ -50,8 +50,6 @@ export function installPromptsPort(): void {
         assemble: assembleCurrent,
         /** 解析纯函数（畸形输出回退路径的确定性探针） */
         parseOptions,
-        /** 调试用固定畸形样本（配合 parseOptions 验证回退） */
-        DEBUG_MALFORMED_RAW,
     };
     Object.freeze(port);
     toolkitGlobalPort().prompts = port;

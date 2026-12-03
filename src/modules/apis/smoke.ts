@@ -167,7 +167,7 @@ export function runApisSmoke(): void {
         process.exitCode = 1;
         return;
     }
-    console.info('[apis-smoke] OK：批量设置行与能力记忆十断言（两行齐换/调参档保留/出站跟随/写穿 revision/删站收尾/noPrefill 归一兼容/路由带出 providerId 与 noPrefill/记忆复位写穿＋revision 精确自增/悬空与重复写入静默/请求配置构造器两任务同形与不发 max_tokens）＋跟随六断言（键归一坏值/跟随态调参 override 与空档回落/跟随态路由与请求体含端点提示镜像/挡源 fail fast 与文案/状态快照三态与复位幂等）');
+    console.info('[apis-smoke] OK：apis 契约机判全过（批量行写/出站跟随/能力记忆/请求配置构造器）。');
 }
 
 /** 冒烟 stub 访问（scripts/smoke.mjs 注入；类型只声明本文件用到的面）。 */
@@ -212,23 +212,18 @@ function runFollowChecks(): void {
         `route=${String(blockedRoute)}，msg=${blockedMsg}`,
     );
 
-    // ③ 跟随开＋档案行 override 调参档 → 跟随只换身份不换采样参数：
-    // override 半边（变异「跟随分支改发任务默认」在此红）
+    // ③ 跟随态路由语义一条：档案行 override 调参档（override 半边——变异
+    // 「跟随分支改发任务默认」在此红）；清空档案行 → 调参回落任务默认
+    // （默认半边）；身份镜像宿主连接、忽略档案行
     conn.custom_url = 'https://follow.example/v1';
     writeTaskProfiles({ choice: { providerId: '', model: '', reasoningEffort: 'low' }, persona: { providerId: '', model: '' } });
     const overrideRoute = resolveTaskRoute('choice');
-    check(
-        '跟随态调参：档案行 override 思考强度生效',
-        overrideRoute !== null && overrideRoute.reasoningEffort === 'low',
-        `route=${overrideRoute ? `effort=${overrideRoute.reasoningEffort}` : 'null'}`,
-    );
-
-    // ③b 清空档案行 → 调参回落任务默认（默认半边）
     writeTaskProfiles({ choice: { providerId: '', model: '' }, persona: { providerId: '', model: '' } });
     const followRoute = resolveTaskRoute('choice');
     check(
-        '跟随态路由：镜像宿主连接、忽略档案行、空档回落任务默认',
-        followRoute !== null
+        '跟随态路由：override 调参生效、空档回落任务默认、身份镜像宿主连接',
+        overrideRoute !== null && overrideRoute.reasoningEffort === 'low'
+            && followRoute !== null
             && followRoute.providerId === ''
             && followRoute.identity.kind === 'host'
             && followRoute.identity.source === 'custom'
@@ -255,32 +250,16 @@ function runFollowChecks(): void {
             `body=${JSON.stringify(followBody)}`,
         );
 
-        // ⑤ openai 源＋反代：反代地址原样直发（不走 normalizeApiUrl 补 /v1
-        // ——宿主里填的是完整反代端点），密钥经 proxy_password 通道
+        // ⑤ 请求体镜像一条：openai 源反代原样直发（不走 normalizeApiUrl 补 /v1
+        // ——宿主里填的是完整反代端点），密钥经 proxy_password 通道；moonshot
+        // 源＋端点变体＋密钥选择器逐字段镜像原样（漏发即静默落默认端点——
+        // 后端无条件读这批字段）——两面并成一条镜像契约断言
         conn.chat_completion_source = 'openai';
         conn.openai_model = 'gpt-follow';
         const proxyRoute = resolveTaskRoute('choice');
         const proxyBody = proxyRoute
             ? buildGenerateBody([{ role: 'user', content: 'hi' }], routeToRequestConfig('choice', proxyRoute))
             : null;
-        check(
-            '跟随态请求体：openai 源反代原样直发（不补 /v1）',
-            proxyBody !== null
-            && proxyBody.chat_completion_source === 'openai'
-            && proxyBody.reverse_proxy === 'https://rp.example/'
-            && proxyBody.proxy_password === 'sk-rp'
-            && !('custom_url' in proxyBody)
-            && proxyBody.model === 'gpt-follow'
-            // 端点提示族无条件随行（空串=宿主缺省；secret_id 空＝不发，镜像宿主 trim 非空才发）
-            && proxyBody.moonshot_endpoint === ''
-            && proxyBody.workers_ai_account_id === ''
-            && proxyBody.nanogpt_payg_override === false
-            && !('secret_id' in proxyBody),
-            `body=${proxyBody ? JSON.stringify(proxyBody) : 'null'}`,
-        );
-
-        // ⑤b moonshot 源＋端点变体＋密钥选择器：逐字段镜像原样（漏发即静默
-        // 落默认端点——后端无条件读这批字段）
         conn.chat_completion_source = 'moonshot';
         conn.moonshot_model = 'm-ms';
         conn.moonshot_endpoint = 'cn';
@@ -291,8 +270,19 @@ function runFollowChecks(): void {
             ? buildGenerateBody([{ role: 'user', content: 'hi' }], routeToRequestConfig('choice', msRoute))
             : null;
         check(
-            '跟随态请求体：端点提示与密钥选择器逐字段镜像',
-            msBody !== null
+            '跟随态请求体：反代原样直发（不补 /v1）＋端点提示与密钥选择器逐字段镜像',
+            proxyBody !== null
+            && proxyBody.chat_completion_source === 'openai'
+            && proxyBody.reverse_proxy === 'https://rp.example/'
+            && proxyBody.proxy_password === 'sk-rp'
+            && !('custom_url' in proxyBody)
+            && proxyBody.model === 'gpt-follow'
+            // 端点提示族无条件随行（空串=宿主缺省；secret_id 空＝不发，镜像宿主 trim 非空才发）
+            && proxyBody.moonshot_endpoint === ''
+            && proxyBody.workers_ai_account_id === ''
+            && proxyBody.nanogpt_payg_override === false
+            && !('secret_id' in proxyBody)
+            && msBody !== null
             && msBody.chat_completion_source === 'moonshot'
             && msBody.moonshot_endpoint === 'cn'
             && msBody.secret_id === 'sec-1'

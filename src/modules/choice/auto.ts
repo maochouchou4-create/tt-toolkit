@@ -60,7 +60,7 @@ export function handleMessageReceived(messageId: unknown, type: unknown): boolea
     // messageId===0：首楼欢迎消息（角色卡开场白），不是 AI 对玩家的回复
     if (idx === 0) return false;
 
-    if (!choiceStorage.readDomain().gen.autoGenerate) return false;
+    if (!choiceStorage.readGen().autoGenerate) return false;
 
     if (isGenerating()) return false;
 

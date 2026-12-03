@@ -22,7 +22,7 @@ import {
 import type { ModuleTrace } from '@/prompts';
 import { useRunlogStore } from '@/modules/runlog/store';
 import { choiceStorage } from './api';
-import { DEBUG_MALFORMED_RAW, applyTransitionSeat, parseOptions, recoverOptionsFromReasoning, type ParseReport } from './parse';
+import { applyTransitionSeat, parseOptions, recoverOptionsFromReasoning, type ParseReport } from './parse';
 import { TRANSITION_SEAT_TITLE } from '@/prompts/default-texts';
 import { clearFloorOptions, latestAssistantFloorIndex } from './persist';
 import { useChoiceStore } from './store';
@@ -110,7 +110,7 @@ export function beginGenerationCycle(): { anchorIndex: number | null; anchorMess
  */
 export async function assembleCurrent(): Promise<{ dumpText: string; messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>; trace: ModuleTrace[] }> {
     const config = DEFAULT_PROMPT_CONFIGS.choice;
-    const gen = choiceStorage.readDomain().gen;
+    const gen = choiceStorage.readGen();
     const sources = await collectAssemblySources({
         count: gen.count,
         minChars: gen.minChars,
@@ -125,8 +125,6 @@ export async function assembleCurrent(): Promise<{ dumpText: string; messages: A
  * 生成一次行动选项（全流程）。生成中重复调用拒绝（防并发重入）。
  * 生成请求带任务固化超时（TASK_PARAMS.choice.timeoutSec）——到点按失败
  * 可见报出（错误态＋toast＋runlog），与「用户按了取消」分开归类。
- * 调试开关 debugForceRaw 开启时跳过 API，用固定畸形样本走解析路径
- * （回退路径可确定性触发——debugForceRaw 判据载体）。
  */
 export async function generateOptions(): Promise<void> {
     const store = useChoiceStore();
@@ -147,87 +145,69 @@ export async function generateOptions(): Promise<void> {
     let handedToClient = false;
     let pendingMessages: GenerateMessage[] | null = null; // 组装成功即存：哨兵预览惰性取用（正常路径零额外序列化）
     try {
-        const gen = choiceStorage.readDomain().gen;
+        const gen = choiceStorage.readGen();
         // 输出契约日志口径随常量（契约按任务固化，两分支同值）
         const outputContract: GenerateRequestConfig['outputContract'] = TASK_PARAMS.choice.outputContract;
-        let rawText: string;
         let report: ParseReport;
         const assembly = await assembleCurrent();
         store.lastDump = assembly.dumpText;
         pendingMessages = assembly.messages;
 
-        if (gen.debugForceRaw) {
-            rawText = DEBUG_MALFORMED_RAW;
-            runId = runlogStore.commit({
-                at: new Date().toISOString(),
-                task: 'choice',
-                endpointUrl: '(debugForceRaw)',
-                model: '(debugForceRaw)',
-                contract: outputContract,
-                stream: false,
-                durationMs: 0,
-                ok: true,
-                requestText: serializeOutbound(pendingMessages),
-                responseText: DEBUG_MALFORMED_RAW,
-            });
-            report = parseOptions(rawText, gen.count);
-        } else {
-            // 任务路由单点解析：未配置/悬空 fail fast，文案指路任务模型卡
-            const route = resolveTaskRoute('choice');
-            if (!route) throw routeUnavailableError('choice');
-            const requestConfig = routeToRequestConfig('choice', route);
-            handedToClient = true;
-            // 一次尝试＝发请求＋解析＋（正文空而思维链非空时）回收思维链。
-            // 回收放任务层而非传输层：要用选项解析器（传输层不认识选项
-            // 契约），且必须排在补发之前——零成本的先试。上游思考模式偶发
-            // 「答案写进思维链、正文零字节、finish_reason=stop」
-            // （deepseek-ai/DeepSeek-V3 #1673），此前只能报「未返回任何内容」。
-            const attempt = async (): Promise<{ rawText: string; runId: number; report: ParseReport }> => {
-                const result = await callGenerateEndpoint(assembly.messages, requestConfig, controller.signal);
-                let parsed = parseOptions(result.content, gen.count);
-                if (parsed.options.length === 0 && isBlankResponseContent(result.content) && !isBlankResponseContent(result.reasoning)) {
-                    const recovered = recoverOptionsFromReasoning(result.reasoning, gen.count);
-                    if (recovered !== null) {
-                        parsed = recovered;
-                        runlogStore.enrich(result.runId, { recovery: 'reasoning' });
-                        console.info(`[tt-toolkit][choice] 正文空、思维链非空：回收思维链末个 options 数组得 ${recovered.options.length} 条（run#${result.runId}）`);
-                    }
+        // 任务路由单点解析：未配置/悬空 fail fast，文案指路任务模型卡
+        const route = resolveTaskRoute('choice');
+        if (!route) throw routeUnavailableError('choice');
+        const requestConfig = routeToRequestConfig('choice', route);
+        handedToClient = true;
+        // 一次尝试＝发请求＋解析＋（正文空而思维链非空时）回收思维链。
+        // 回收放任务层而非传输层：要用选项解析器（传输层不认识选项
+        // 契约），且必须排在补发之前——零成本的先试。上游思考模式偶发
+        // 「答案写进思维链、正文零字节、finish_reason=stop」
+        // （deepseek-ai/DeepSeek-V3 #1673），此前只能报「未返回任何内容」。
+        const attempt = async (): Promise<{ rawText: string; runId: number; report: ParseReport }> => {
+            const result = await callGenerateEndpoint(assembly.messages, requestConfig, controller.signal);
+            let parsed = parseOptions(result.content, gen.count);
+            if (parsed.options.length === 0 && isBlankResponseContent(result.content) && !isBlankResponseContent(result.reasoning)) {
+                const recovered = recoverOptionsFromReasoning(result.reasoning, gen.count);
+                if (recovered !== null) {
+                    parsed = recovered;
+                    runlogStore.enrich(result.runId, { recovery: 'reasoning' });
+                    console.info(`[tt-toolkit][choice] 正文空、思维链非空：回收思维链末个 options 数组得 ${recovered.options.length} 条（run#${result.runId}）`);
                 }
-                return { rawText: result.content, runId: result.runId, report: parsed };
-            };
-            let outcome = await attempt();
-            if (outcome.report.options.length === 0 && isBlankResponseContent(outcome.rawText)) {
-                // 补发一次（用户裁决：保思考、宁多重试）：首发记录翻成失败并
-                // 留痕「已补发」——两次都空才报错，错误文案由 zeroOptionsMessage
-                // 指名真因。补发失败（抛错/取消）归 catch 同一路径，不另分支。
-                runlogStore.markFailed(outcome.runId, '正文为空（思维链里也没有可回收的选项），已自动补发一次');
-                console.warn(`[tt-toolkit][choice] 正文空（run#${outcome.runId}），同配置补发一次`);
+            }
+            return { rawText: result.content, runId: result.runId, report: parsed };
+        };
+        let outcome = await attempt();
+        if (outcome.report.options.length === 0 && isBlankResponseContent(outcome.rawText)) {
+            // 补发一次（用户裁决：保思考、宁多重试）：首发记录翻成失败并
+            // 留痕「已补发」——两次都空才报错，错误文案由 zeroOptionsMessage
+            // 指名真因。补发失败（抛错/取消）归 catch 同一路径，不另分支。
+            runlogStore.markFailed(outcome.runId, '正文为空（思维链里也没有可回收的选项），已自动补发一次');
+            console.warn(`[tt-toolkit][choice] 正文空（run#${outcome.runId}），同配置补发一次`);
+            const resent = await attempt();
+            if (resent.report.options.length > 0) runlogStore.enrich(resent.runId, { recovery: 'resend' });
+            outcome = resent;
+        }
+        // 「转场推进」席（无条件）：模型漏写→同配置补发一次——席位是
+        // 模型产物（content 要具体到当前剧情），本层造不出来；补发仍缺就
+        // 按已有的风格选项展示（不为一条席把整批可用选项扣下），日志里
+        // optionTitles 不见「转场推进」即缺席。在场则移到末位、重复席丢弃。
+        if (outcome.report.options.length > 0) {
+            let seated = applyTransitionSeat(outcome.report.options);
+            if (seated.seat === 'missing') {
+                runlogStore.markFailed(outcome.runId, `缺「${TRANSITION_SEAT_TITLE}」席（${outcome.report.options.length} 条全为风格选项），已自动补发一次`);
+                console.warn(`[tt-toolkit][choice] 缺「${TRANSITION_SEAT_TITLE}」席（run#${outcome.runId}），同配置补发一次`);
                 const resent = await attempt();
                 if (resent.report.options.length > 0) runlogStore.enrich(resent.runId, { recovery: 'resend' });
                 outcome = resent;
+                seated = applyTransitionSeat(resent.report.options);
             }
-            // 「转场推进」席（无条件）：模型漏写→同配置补发一次——席位是
-            // 模型产物（content 要具体到当前剧情），本层造不出来；补发仍缺就
-            // 按已有的风格选项展示（不为一条席把整批可用选项扣下），日志里
-            // optionTitles 不见「转场推进」即缺席。在场则移到末位、重复席丢弃。
-            if (outcome.report.options.length > 0) {
-                let seated = applyTransitionSeat(outcome.report.options);
-                if (seated.seat === 'missing') {
-                    runlogStore.markFailed(outcome.runId, `缺「${TRANSITION_SEAT_TITLE}」席（${outcome.report.options.length} 条全为风格选项），已自动补发一次`);
-                    console.warn(`[tt-toolkit][choice] 缺「${TRANSITION_SEAT_TITLE}」席（run#${outcome.runId}），同配置补发一次`);
-                    const resent = await attempt();
-                    if (resent.report.options.length > 0) runlogStore.enrich(resent.runId, { recovery: 'resend' });
-                    outcome = resent;
-                    seated = applyTransitionSeat(resent.report.options);
-                }
-                if (seated.seat === 'missing') console.warn(`[tt-toolkit][choice] 补发仍缺「${TRANSITION_SEAT_TITLE}」席：按 ${outcome.report.options.length} 条风格选项展示`);
-                report = { ...outcome.report, options: seated.options };
-            } else {
-                report = outcome.report;
-            }
-            rawText = outcome.rawText;
-            runId = outcome.runId;
+            if (seated.seat === 'missing') console.warn(`[tt-toolkit][choice] 补发仍缺「${TRANSITION_SEAT_TITLE}」席：按 ${outcome.report.options.length} 条风格选项展示`);
+            report = { ...outcome.report, options: seated.options };
+        } else {
+            report = outcome.report;
         }
+        const rawText = outcome.rawText;
+        runId = outcome.runId;
 
         if (report.options.length === 0) {
             const message = zeroOptionsMessage(report, rawText);
@@ -296,7 +276,7 @@ export async function generateOptions(): Promise<void> {
 
 /** 点击行为应用：fill 覆盖填入 / append 追加 / send 直接发送。 */
 export function applyOption(content: string): void {
-    const gen = choiceStorage.readDomain().gen;
+    const gen = choiceStorage.readGen();
     const behavior = gen.clickBehavior;
     if (behavior === 'send') {
         // 发送：填入后立即触发宿主发送通道；发送失败恢复输入内容

@@ -4,7 +4,7 @@
  * 端点身份（url/key）住在统一服务商表（modules/apis），模型选择权在
  * 任务档案（apis/task-profiles，API 页任务模型卡按任务行配置）。
  * 流式/输出契约按任务固化（apis/task-defaults TASK_PARAMS），本域只承载
- * 生成参数（gen）。
+ * 生成参数（域即参数本身，不再有 gen 包装层）。
  *
  * response_format 支持度实测结论（三家端点，json_object 恒定的依据存档）：
  *   - json_schema：ds 官方端点不支持（400），GG（流式）与 CC 支持；
@@ -18,7 +18,7 @@ import { getGlobal, setGlobal } from '@/storage';
  */
 export const GLOBAL_CHOICE_KEY = 'choice';
 
-/** 生成行为参数（全局域）。 */
+/** 生成行为参数（＝choice 全局域值本身）。 */
 export interface ChoiceGenParams {
     /** 每次生成的选项数量 */
     count: number;
@@ -29,26 +29,13 @@ export interface ChoiceGenParams {
     clickBehavior: 'fill' | 'append' | 'send';
     /** MESSAGE_RECEIVED 自动生成总开关。 */
     autoGenerate: boolean;
-    /**
-     * 跳过 API、用固定畸形样本走完整生成管线（验收「回退可确定性触发」）。
-     *
-     * 它不是调试残留而是冒烟的**唯一无网全管线通道**：node 冒烟无宿主网络，
-     * 生成链的组装→发送→解析→落盘四段只有这一条能在不发请求的前提下被
-     * 逐段观测。恒 false，冒烟驱动它时必须在 finally 侧还原（否则后续断言
-     * 全部在假管线上跑）。
-     */
-    debugForceRaw: boolean;
-}
-
-export interface ChoiceDomain {
-    gen: ChoiceGenParams;
 }
 
 /** 全局域键登记：键常量与域类型同处归属模块（登记面说明见 storage/service.ts）。 */
 declare module '@/storage/service' {
     interface GlobalDomain {
         /** choice 域（生成参数；本文件 GLOBAL_CHOICE_KEY） */
-        choice?: ChoiceDomain;
+        choice?: ChoiceGenParams;
     }
 }
 
@@ -57,7 +44,6 @@ export const DEFAULT_GEN_PARAMS: ChoiceGenParams = {
     minChars: 30,
     maxChars: 120,
     clickBehavior: 'fill',
-    debugForceRaw: false,
     /** MESSAGE_RECEIVED 自动生成总开关。 */
     autoGenerate: true,
 };
@@ -81,10 +67,10 @@ function clampParam(value: unknown, limits: { readonly min: number; readonly max
 }
 
 /**
- * gen 域七键逐字段显式重建（未知键丢弃）：字段清单即 ChoiceGenParams 的单一
- * 事实源——退役旋钮在旧档里的残留（分类轮询/置顶超额/末段打乱三键与更早的
- * contextRounds 等）随任一读写通道首读即净，不做迁移机器。数值键在此钳值域
- * （手改存档的越界/非数值不落盘穿透）；clickBehavior 收枚举。
+ * 生成参数逐字段显式重建（未知键丢弃）：字段清单即 ChoiceGenParams 的单一
+ * 事实源——旧档残留的退役旋钮键随任一读写通道首读即净，
+ * 不做迁移机器。数值键在此钳值域（手改存档的越界/非数值不落盘穿透）；
+ * clickBehavior 收枚举。
  */
 function normalizeGenParams(raw: Partial<ChoiceGenParams>): ChoiceGenParams {
     const merged = { ...DEFAULT_GEN_PARAMS, ...raw };
@@ -93,41 +79,34 @@ function normalizeGenParams(raw: Partial<ChoiceGenParams>): ChoiceGenParams {
         minChars: clampParam(merged.minChars, GEN_PARAM_LIMITS.minChars, DEFAULT_GEN_PARAMS.minChars),
         maxChars: clampParam(merged.maxChars, GEN_PARAM_LIMITS.maxChars, DEFAULT_GEN_PARAMS.maxChars),
         clickBehavior: merged.clickBehavior === 'append' || merged.clickBehavior === 'send' ? merged.clickBehavior : 'fill',
-        debugForceRaw: merged.debugForceRaw === true,
         // 只有显式 false 才关：旧档无此键、坏值都回落「开」（缺省即自动生成）
         autoGenerate: merged.autoGenerate !== false,
     };
 }
 
-function readDomain(): ChoiceDomain {
-    // 读回的是存档原值：类型是 ChoiceDomain，字段可缺可坏——缺省合并与逐
-    // 字段重建在下面做（normalize 面吃不可信形状，收紧只在 API 面）。
-    const raw: Partial<ChoiceDomain> | undefined = getGlobal(GLOBAL_CHOICE_KEY);
-    return {
-        // 缺省合并＋逐字段重建（raw 里的历史值不可信：越界/坏值都钳回落
-        // 合法域，旧存档无字段不崩）；
-        // 旧档 task 键等未知字段随字段清单纪律丢弃（任务参数固化拍板）
-        gen: normalizeGenParams(raw?.gen ?? {}),
-    };
+function readGen(): ChoiceGenParams {
+    // 读回的是存档原值：类型是 ChoiceGenParams，字段可缺可坏——缺省合并与
+    // 逐字段重建在这里做（normalize 面吃不可信形状，收紧只在 API 面）。
+    const raw: Partial<ChoiceGenParams> | undefined = getGlobal(GLOBAL_CHOICE_KEY);
+    return normalizeGenParams(raw ?? {});
 }
 
-function writeDomain(mutate: (domain: ChoiceDomain) => void): void {
-    const domain = readDomain();
-    mutate(domain);
-    // 写侧同样过字段重建（双复核 P3）：导入/备份等 mutate 路径写入的 gen
-    // 不经 readDomain 的合并防线——落盘前统一归一化，坏值与未知键不会经
+function writeGen(mutate: (params: ChoiceGenParams) => void): void {
+    const params = readGen();
+    mutate(params);
+    // 写侧同样过字段重建（双复核 P3）：导入/备份等 mutate 路径写入的参数
+    // 不经 readGen 的合并防线——落盘前统一归一化，坏值与未知键不会经
     // 写通道持久化
-    domain.gen = normalizeGenParams(domain.gen);
-    setGlobal(GLOBAL_CHOICE_KEY, domain);
+    setGlobal(GLOBAL_CHOICE_KEY, normalizeGenParams(params));
 }
 
 export const choiceStorage = {
-    readDomain,
-    /** 读-改-写单通道（导入层共用；写前必经 readDomain 规范化） */
-    writeDomain,
+    readGen,
+    /** 读-改-写单通道（写前必经 readGen 规范化） */
+    writeGen,
     updateGenParams(patch: Partial<ChoiceGenParams>): void {
-        writeDomain(d => {
-            d.gen = { ...d.gen, ...patch };
+        writeGen(params => {
+            Object.assign(params, patch);
         });
     },
 };

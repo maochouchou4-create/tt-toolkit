@@ -20,7 +20,7 @@ export const useChoiceSettingsStore = defineStore('tt-choice-settings', {
     getters: {
         gen(): ChoiceGenParams {
             void this.revision;
-            return choiceStorage.readDomain().gen;
+            return choiceStorage.readGen();
         },
     },
     actions: {

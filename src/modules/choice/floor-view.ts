@@ -59,7 +59,7 @@ function schedule(): void {
 
 /** 点击行为对应的悬停提示（与点击应用同读一份设置）。 */
 function behaviorHint(): string {
-    const behavior = choiceStorage.readDomain().gen.clickBehavior;
+    const behavior = choiceStorage.readGen().clickBehavior;
     if (behavior === 'send') return '点击后直接发送';
     if (behavior === 'append') return '点击后追加到输入框末尾';
     return '点击后填入输入框（可编辑后手动发送）';

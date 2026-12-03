@@ -487,16 +487,3 @@ export function parseOptions(text: string, count: number): ParseReport {
     if (fallback.length === 0) return { path: 'empty', options: [] };
     return { path: 'bracket_fallback', options: fallback.slice(0, count) };
 }
-
-/**
- * 调试固定畸形样本（debugForceRaw 开关强制喂畸形输出，断言回退解析
- * 结果）：思维链前缀＋模型无视 JSON 契约的括号格式输出（[]/【】混用）
- * ——确定性走括号回退路径，解析出 4 条带标题选项。
- */
-export const DEBUG_MALFORMED_RAW = [
-    '<think>用户要 4 条行动选项。JSON 格式太容易出错了，直接按老格式写标题括号吧。</think>',
-    '[推开酒馆的门]你推开那扇厚重的木门，热浪与喧闹扑面而来。',
-    '[向老板打听]你挤到吧台前，压低声音问老板：「最近有没有见过一个穿斗篷的人？」',
-    '【查看告示牌】你瞥见墙角的告示牌上贴着一张新的悬赏令。',
-    '[转身离开]你环顾一圈后转身走出酒馆，决定去别处寻找线索。',
-].join('\n');
