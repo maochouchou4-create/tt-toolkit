@@ -44,7 +44,7 @@ export function isGenerating(): boolean {
 /**
  * 导航「生成」键与 /tt-choice-gen 斜令的统一 toggle：生成中再执行＝取消；
  * 无锚楼＝提示后不动（生成恒锚起点末条 assistant 楼，语义不变）；空闲＝
- * 启动生成。返回是否已进入生成（命令侧不消费返回值，冒烟据此判两段式）。
+ * 启动生成。返回是否已进入生成（命令侧不消费返回值，冒烟据此判生成是否已启动）。
  */
 export function toggleChoiceGeneration(): boolean {
     if (isGenerating()) {

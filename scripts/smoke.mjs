@@ -217,7 +217,7 @@ sendTextarea.addEventListener('input', () => {
 });
 
 globalThis.__TT_SMOKE_STUBS__ = {
-    // settings 可变单例（roundtrip 载体；choice 导入断言往 .choice 里放 fixture）。
+    // settings 可变单例（roundtrip 载体；生成参数域拍平后只预置 nav 域）。
     // 预置存量 nav 域含退役字段 autoTop——P1 回归断言 boot prune 的判据材料
     extension_settings: {
         ttToolkit: { nav: { autoTop: false } },

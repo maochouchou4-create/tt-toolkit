@@ -69,7 +69,7 @@ export async function collectWorldInfoContext(): Promise<string> {
 }
 
 /**
- * persona 侧的任务键（收窄掉 choice）：本模块只组装/导出 persona 两段，
+ * persona 侧的任务键（收窄掉 choice）：本模块只组装/导出 persona 单段，
  * 放 choice 在这里是给「恒不可达的分支」留位置——键写进签名后编译器就会
  * 把误接挡住，那段抛错守卫随之没有存在面。
  */

@@ -1,7 +1,7 @@
 <template>
   <!--
     「人设」tab（PersonaWeaver 概念的壳内简化形态）。
-    单 tab 纵向卡片流：人设编织单卡＋生成参考分组（恒展开）。
+    单 tab 纵向卡片流：人设生成单卡＋生成参考分组（恒展开）。
     流式/超时按任务固化（TASK_PARAMS），模型与思考强度的
     唯一入口＝「API」页「任务模型」卡（未配置由 generate 的
     fail-fast toast 引导）。生成按钮双态：进行中点击＝取消（长请求逃生
@@ -9,8 +9,8 @@
     页面用 ui/ 原语组件拼装；控件皮肤在 .tt-ctrl、按钮在 .tt-btn。
   -->
   <div class="tt-persona-tab">
-    <!-- ================= 卡：人设编织 ================= -->
-    <TTCard title="人设编织">
+    <!-- ================= 卡：人设生成 ================= -->
+    <TTCard title="人设生成">
       <TTField label="生成需求" block>
         <textarea
           v-model="store.requestText"

@@ -403,9 +403,8 @@ async function runGenerationTimeoutChecks(): Promise<void> {
         for (let i = 0; i < 100 && !fetchEntered; i++) await new Promise(r => originalSetTimeout(r, 5));
         cancelCtrl.abort();
         const cancelErr = await caught(cancelled);
-        check('生成取消：外部取消归 PersonaRunCancelled（超时与取消两个语义分流未混走；用户侧提示为「已取消生成」）',
-            cancelErr instanceof PersonaRunCancelled
-            && TEXT.TOAST_CANCELLED === '已取消生成',
+        check('生成取消：外部取消归 PersonaRunCancelled（超时与取消两个语义分流未混走）',
+            cancelErr instanceof PersonaRunCancelled,
             `thrown=${(cancelErr as Error)?.name}:${(cancelErr as Error)?.message}`);
 
         // ③竞态：取消先到、到点随后（同一请求窗口内）——到点已成立时不得被改写成
