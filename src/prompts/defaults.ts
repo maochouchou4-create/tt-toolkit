@@ -120,6 +120,13 @@ export const DEFAULT_PROMPT_CONFIGS: Record<TaskKey, PromptConfig> = {
                 source: 'external_slot',
             },
             {
+                kind: 'inject',
+                id: 'inject_user_guide',
+                name: '生成要求',
+                role: 'system',
+                source: 'user_guide',
+            },
+            {
                 kind: 'text',
                 id: 'few_shot',
                 name: '示例',

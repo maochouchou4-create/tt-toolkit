@@ -18,6 +18,7 @@ import type {
     TextModule,
 } from './types';
 import { PERSONA_INJECTION_SOURCES } from './types';
+import { GUIDE_CLAUSE_TEXT, GUIDE_INSTRUCTION_TEXT } from './default-texts';
 import { definitionRowKeysFromSchema, renderCatalogDefinitions } from '@/modules/persona/catalog';
 
 /** 聊天历史条目（原始 user/assistant 楼层；<current_scene> 包裹在引擎内做）。 */
@@ -47,6 +48,8 @@ export interface AssemblySources {
     history: HistoryEntry[];
     /** 自动搬入的宿主通用注入槽位（非空即带；顺序＝宿主 depth 升序＋key 字典序，见 sources 收集处） */
     externalSlots: Array<{ key: string; value: string }>;
+    /** 玩家生成要求（会话内存态；空串或 count<2＝三处占位符不展开、注入段缺席） */
+    guide: string;
     /** 占位符值 */
     count: number;
     minChars: number;
@@ -140,7 +143,14 @@ function resolvePersonaInjectContent(
 
 /** 组装管线占位符替换（确定性：值全部来自 sources）。 */
 function fillPlaceholders(content: string, sources: AssemblySources): string {
+    // 生成要求激活判据单点：框空或 count<2（只剩转场席，无要求可用位）
+    // ＝三处占位符全部展开为空串
+    const guideOn = sources.guide.trim() !== '' && sources.count >= 2;
+    const guideCount = Math.max(1, Math.ceil((sources.count - 1) / 2));
     return content
+        .replaceAll('{{guide_clause}}', guideOn ? GUIDE_CLAUSE_TEXT : '')
+        .replaceAll('{{guide_instruction}}', guideOn ? GUIDE_INSTRUCTION_TEXT : '')
+        .replaceAll('{{guide_count}}', String(guideCount))
         .replaceAll('{{count}}', String(sources.count))
         .replaceAll('{{min_chars}}', String(sources.minChars))
         .replaceAll('{{max_chars}}', String(sources.maxChars))
@@ -225,6 +235,12 @@ function resolveInjectContent(
             const blocks = filled.map(s => `[槽位 ${s.key}]\n${s.value.trim()}`);
             const keys = filled.map(s => s.key).join('、');
             return { content: wrapTag('external_memory', blocks.join('\n\n'), sources), note: `已搬入槽位：${keys}` };
+        }
+        case 'user_guide': {
+            const text = sources.guide.trim();
+            if (text === '') return { content: '', note: '未填生成要求（不注入）' };
+            if (sources.count < 2) return { content: '', note: '只剩转场席，无要求可用位（不注入）' };
+            return { content: wrapTag('user_guide', `玩家对本轮选项的要求：\n${text}`, sources), note: '' };
         }
         // 防御分支：注入源类型新增而未接 case 时按「跳过留痕、不静默吞」
         // 纪律空段留痕，不让解构炸在组装中段（形态对齐 persona 解析的 default）

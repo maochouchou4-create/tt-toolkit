@@ -46,6 +46,7 @@ export async function collectAssemblySources(params: {
     count: number;
     minChars: number;
     maxChars: number;
+    guide?: string;
 }): Promise<AssemblySources> {
     const ch = currentCharacter();
     const card = ch?.data ?? {};
@@ -123,6 +124,7 @@ export async function collectAssemblySources(params: {
         worldInfoDepthAfter: substituteMacros(depthAfter),
         history,
         externalSlots: extSlots,
+        guide: params.guide ?? '',
         count: params.count,
         minChars: params.minChars,
         maxChars: params.maxChars,

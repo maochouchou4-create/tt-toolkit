@@ -26,7 +26,7 @@ import { useChoiceStore } from './store';
  */
 const ASSEMBLY_SEGMENT_TAGS: readonly string[] = [
     'persona', 'character', 'personality', 'scenario', 'world_info',
-    'external_memory', 'current_scene',
+    'external_memory', 'current_scene', 'user_guide',
     'rules', 'example', 'format',
 ];
 
@@ -77,6 +77,7 @@ function syntheticSources(): AssemblySources {
         count: 4,
         minChars: 10,
         maxChars: 60,
+        guide: '',
     };
 }
 
@@ -577,6 +578,35 @@ function runAssemblyChecks(): string {
     // （指代别的插件写入的记忆），子串判据会把「规则提到它」误判成
     // 「段在场」。
     check('外部槽位无供给＝段缺席不报错（trace 留痕）', !segmentTagsIn(noSlotText).includes('external_memory') && noSlotTrace?.injected === false && noSlotTrace.note.includes('无可用槽位'), `note=${noSlotTrace?.note ?? '（无 trace）'}`);
+    // 生成要求（会话内存态）：空＝三处占位符不展开、注入段缺席、trace 留痕
+    const guideEmpty = assembleMessages(config.modules, { ...sources, guide: '' });
+    const guideEmptyText = guideEmpty.messages.map(m => m.content).join('\n');
+    const guideEmptyTrace = guideEmpty.trace.find(t => t.moduleId === 'inject_user_guide');
+    check('生成要求空：dump 零 <user_guide> 段、规则 7 零「顺着」、生成指令零引用、零 {{ 残留、trace note＝未填生成要求',
+        !segmentTagsIn(guideEmptyText).includes('user_guide') && !guideEmptyText.includes('顺着') && !guideEmptyText.includes('{{')
+        && guideEmptyTrace?.injected === false && guideEmptyTrace.note.includes('未填生成要求'),
+        `note=${guideEmptyTrace?.note ?? '（无 trace）'}`);
+    // 填了＝注入段带原文、规则 7 与生成指令展开且 guide_count 按 (count-1)/2
+    // 上取整（count=4→2、count=6→3；count=1 只剩转场席＝视为空）
+    const guideText = '多写一点茶室里的对话';
+    const guideOn = assembleMessages(config.modules, { ...sources, guide: guideText });
+    const guideOnText = guideOn.messages.map(m => m.content).join('\n');
+    const guideOnTrace = guideOn.trace.find(t => t.moduleId === 'inject_user_guide');
+    const guideSix = assembleMessages(config.modules, { ...sources, guide: guideText, count: 6 });
+    const guideSixText = guideSix.messages.map(m => m.content).join('\n');
+    check('生成要求填（count=4）：注入段含原文、规则 7 含「至少 2 条顺着」、生成指令含「其中 2 条顺着它写」；count=6 同断言改 3 条',
+        segmentTagsIn(guideOnText).includes('user_guide') && guideOnText.includes(guideText)
+        && guideOnText.includes('至少 2 条顺着') && guideOnText.includes('其中 2 条顺着它写')
+        && guideSixText.includes('至少 3 条顺着') && guideSixText.includes('其中 3 条顺着它写')
+        && guideOnTrace?.injected === true,
+        `note=${guideOnTrace?.note ?? '（无 trace）'}`);
+    const guideOne = assembleMessages(config.modules, { ...sources, guide: guideText, count: 1 });
+    const guideOneText = guideOne.messages.map(m => m.content).join('\n');
+    const guideOneTrace = guideOne.trace.find(t => t.moduleId === 'inject_user_guide');
+    check('生成要求填但 count=1：三处全空、注入段缺席、trace note＝只剩转场席无要求可用位',
+        !segmentTagsIn(guideOneText).includes('user_guide') && !guideOneText.includes('顺着') && !guideOneText.includes(guideText)
+        && guideOneTrace?.injected === false && guideOneTrace.note.includes('只剩转场席'),
+        `note=${guideOneTrace?.note ?? '（无 trace）'}`);
     // 分段标签白名单：组装产物里独占一行的 <tag> 必须都在此登记。锁的是
     // 「每个注入段都在模板里显式登记过」这条契约——退役的注入段与任何
     // 未登记的新段都在这里翻红（断言走白名单而不是点名某个段标签：提交

@@ -26,6 +26,7 @@ import { DEBUG_MALFORMED_RAW, applyTransitionSeat, parseOptions, recoverOptionsF
 import { TRANSITION_SEAT_TITLE } from '@/prompts/default-texts';
 import { clearFloorOptions, latestAssistantFloorIndex } from './persist';
 import { useChoiceStore } from './store';
+import { useChoiceSettingsStore } from './settings';
 
 /** 外部取消信号（导航「生成」键在生成中再执行＝取消）。锁由轮次持有：
  *  cancel 只 abort，释放唯一归 finally —— 同步清锁会让旧轮收尾覆盖新轮
@@ -114,6 +115,7 @@ export async function assembleCurrent(): Promise<{ dumpText: string; messages: A
         count: gen.count,
         minChars: gen.minChars,
         maxChars: gen.maxChars,
+        guide: useChoiceSettingsStore().guide,
     });
     const result = assembleMessages(config.modules, sources);
     return { dumpText: renderDump(result, undefined, resolveJailbreakMessages()), messages: result.messages, trace: result.trace };
