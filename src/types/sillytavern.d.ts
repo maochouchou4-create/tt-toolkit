@@ -17,7 +17,7 @@
  *
  * 核实基线：D:\code\repos\TauriTavern\src（本机 checkout）。
  *
- * @hostVerified 2.5.0
+ * @hostVerified 2.5.1
  */
 
 declare module '@sillytavern/script' {
