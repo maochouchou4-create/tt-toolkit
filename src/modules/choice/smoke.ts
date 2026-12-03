@@ -6,22 +6,18 @@
  * parseOptions 代码路径（dist 加载即覆盖）。输出 PASS/FAIL 行供
  * scripts/smoke.mjs 收口断言。
  */
-import { assembleMessages, DEFAULT_PROMPT_CONFIGS, renderDump, renderTraceCompact, type AssemblySources, type HistoryEntry, type PoolInjectionSupply } from '@/prompts';
+import { assembleMessages, DEFAULT_PROMPT_CONFIGS, renderDump, renderTraceCompact, type AssemblySources, type HistoryEntry } from '@/prompts';
 import { buildGenerateBody, callGenerateEndpoint } from '@/modules/apis/client';
 import { TASK_PARAMS } from '@/modules/apis/task-defaults';
 import { routeUnavailableError, mutateTaskProfiles, readTaskProfiles, resolveTaskRoute, writeTaskProfiles, TASK_PROFILES_KEY, type TaskProfilesDomain } from '@/modules/apis/task-profiles';
 import { useRunlogStore } from '@/modules/runlog/store';
 import { createEndpoint, readApiDomain, writeApiDomain } from '@/modules/apis/storage';
+import { setGlobal } from '@/storage';
 import { applyTransitionSeat, DEBUG_MALFORMED_RAW, parseOptions, recoverOptionsFromReasoning, type ParsedOption } from './parse';
-import { choiceStorage, DEFAULT_GEN_PARAMS, GEN_PARAM_LIMITS, GLOBAL_CHOICE_KEY } from './api';
+import { choiceStorage, DEFAULT_GEN_PARAMS, GEN_PARAM_LIMITS } from './api';
 import { applyOption, cancelGeneration, generateOptions, toggleChoiceGeneration, zeroOptionsMessage } from './generator';
 import { clearFloorOptions, latestAssistantFloorIndex, readFloorOptions, writeFloorOptions } from './persist';
 import { useChoiceStore } from './store';
-import { useChoiceSettingsStore } from './settings';
-import { drawAmount, estimateInjectionLines, OVERSAMPLE_LIMITS, resolvePool } from './pool/resolver';
-import type { PoolEntry } from './pool/types';
-import { ASSET_POOL_VERSION, buildAssetPool, syncAssetPool } from './pool/asset';
-import { getGlobal, setGlobal } from '@/storage';
 
 /**
  * 组装产物里允许出现的分段标签白名单（注入源与文本段各自的标签）。
@@ -30,13 +26,13 @@ import { getGlobal, setGlobal } from '@/storage';
  */
 const ASSEMBLY_SEGMENT_TAGS: readonly string[] = [
     'persona', 'character', 'personality', 'scenario', 'world_info',
-    'external_memory', 'pool_entries', 'current_scene',
+    'external_memory', 'current_scene',
     'rules', 'example', 'format',
 ];
 
 /**
  * 注入段的判定形态：独占一行的 <tag>。段在场/缺席一律按段判，不按子串
- * 判——模板正文合法内联提到标签名（慢热闸规则拿它指代别的插件写入的
+ * 判——模板正文可能合法内联提到标签名（规则拿它指代别的插件写入的
  * 记忆），子串判据会把「规则提到」误判成「段在场」。
  */
 const SEGMENT_LINE_PATTERN = /^<([a-z_]+)>$/gm;
@@ -78,7 +74,6 @@ function syntheticSources(): AssemblySources {
         worldInfoDepthAfter: '',
         history,
         externalSlots: [{ key: '1_memory', value: '此前剧情摘要：两人在酒馆发生过争执。' }],
-        poolInjection: null,
         count: 4,
         minChars: 10,
         maxChars: 60,
@@ -87,159 +82,16 @@ function syntheticSources(): AssemblySources {
 }
 
 // ---------------------------------------------------------------------------
-// 池机判：抽取 / 注入 / 绑定 / 自动生成
+// gen 落档口径与注入 / 自动生成机判
 // ---------------------------------------------------------------------------
-
 /**
- * 种子 PRNG（mulberry32 公通行实现）：分布断言要确定性复现——同一批种子
- * 重跑结果逐位一致，重权/轻权命中频次才是可机判的。
+ * 1) gen 落档口径：数值键钳制（值域单源 GEN_PARAM_LIMITS，normalize 与
+ * 设置页控件同源）＋转场席开关。读写任一通道的防线松动都在这里红。
  */
-function mulberry32(seed: number): () => number {
-    let a = seed >>> 0;
-    return () => {
-        a = (a + 0x6d2b79f5) | 0;
-        let t = Math.imul(a ^ (a >>> 15), 1 | a);
-        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-}
-
-function makeEntry(id: string): PoolEntry {
-    return { id, name: `风格${id}` };
-}
-
-/** 1) 抽取分布与数学（种子 PRNG 驱动 resolvePool 纯函数）。 */
-function runPoolChecks(): void {
-    // 等权分布：8 条同权风格，每轮抽 4。每条命中频次应大致均摊
-    // （每轮换种子——300 轮聚合抹平单轮波动；期望 150/条，100-200 为安全带）
-    const distPool = Array.from({ length: 8 }, (_, i) => makeEntry(`e${i}`));
-    const ROUNDS = 300;
-    const hits = new Array<number>(8).fill(0);
-    for (let i = 0; i < ROUNDS; i++) {
-        const result = resolvePool({ pool: distPool, count: 4, oversamplePct: 0, random: mulberry32(0xc0ffee + i) });
-        result.forEach(e => {
-            hits[Number(e.id.slice(1))]++;
-        });
-    }
-    check('抽取分布：等权条目命中频次大致均摊（300 轮）', hits.every(h => h >= 100 && h <= 200), `hits=${hits.join('/')}`);
-
-    // 同轮不放回：每轮结果内部无重复（风格池每条选项各用一种风格的前提）
-    let uniqueOk = true;
-    for (let i = 0; i < 100; i++) {
-        const result = resolvePool({ pool: distPool, count: 4, oversamplePct: 0, random: mulberry32(0x1234 + i) });
-        if (result.length !== 4 || new Set(result.map(e => e.id)).size !== result.length) uniqueOk = false;
-    }
-    check('抽取分布：纯随机不放回（同轮无重复名且抽满 count）', uniqueOk);
-
-    // 抽取量数学：count＋ceil(count×pct/100)，封顶池大小（抽不出多于池里有的）；count 0 归零
-    check(
-        '抽取数学：drawAmount＝count＋ceil(count×pct/100)（封顶池大小）',
-        drawAmount(4, 100, 10) === 8 && drawAmount(4, 0, 10) === 4 && drawAmount(4, 150, 57) === 10 && drawAmount(4, 500, 5) === 5 && drawAmount(0, 100, 10) === 0 && drawAmount(3, 1, 99) === 4,
-        `样本：${[drawAmount(4, 100, 10), drawAmount(4, 0, 10), drawAmount(4, 150, 57), drawAmount(4, 500, 5), drawAmount(0, 100, 10), drawAmount(3, 1, 99)].join('/')}`,
-    );
-}
-
-/**
- * 1.6) 池旋钮贯通（UI 写面 → normalize → resolver）：候选倍率是设置页唯一
- * 的池旋钮。本区把「store 写 → 域读回（钳制后）→ 抽取量随动」串成一条链：
- * 写面漏传、钳制语义漂、抽取量与旋钮值脱钩，三处断链任一都在这里红。
- */
-function runPoolKnobChecks(): void {
-    const settings = useChoiceSettingsStore();
-    const saved = getGlobal(GLOBAL_CHOICE_KEY);
-    try {
-        // 超上限写 600 → 域读回钳到 OVERSAMPLE_LIMITS.max；负值写 −5 → 钳到 min
-        settings.updateGen({ oversamplePct: 600 });
-        const at600 = choiceStorage.readDomain().gen.oversamplePct;
-        settings.updateGen({ oversamplePct: -5 });
-        const atNeg = choiceStorage.readDomain().gen.oversamplePct;
-        check(
-            '池旋钮写面：UI 写超上限 600／负值 −5 经 normalize 钳回 500／0（落档链路贯通）',
-            at600 === OVERSAMPLE_LIMITS.max && atNeg === OVERSAMPLE_LIMITS.min,
-            `600→${at600} −5→${atNeg}`,
-        );
-
-        // 抽取量随旋钮值变动（同池同 count，倍率 0 与 500 的抽取量不同——旋钮与 resolver 脱钩即红）
-        const knobPool = Array.from({ length: 20 }, (_, i) => makeEntry(`k${i}`));
-        settings.updateGen({ oversamplePct: 0 });
-        const base = choiceStorage.readDomain().gen;
-        const atZero = drawAmount(base.count, base.oversamplePct, knobPool.length);
-        settings.updateGen({ oversamplePct: 500 });
-        const maxed = choiceStorage.readDomain().gen;
-        const atMax = drawAmount(maxed.count, maxed.oversamplePct, knobPool.length);
-        check(
-            '池旋钮贯通：抽取量随候选倍率随动（drawAmount 与域读回同链）',
-            atZero === base.count && atMax === Math.min(base.count + Math.ceil(base.count * 5), knobPool.length),
-            `pct0=${atZero} pct500=${atMax} count=${base.count}`,
-        );
-
-        // 注入行数估算与抽取量同式单源（设置页估算行的公式面）
-        check('池旋钮贯通：注入行数估算与抽取量同式（estimateInjectionLines 单源）', estimateInjectionLines(base.count, 0) === base.count && estimateInjectionLines(4, 150) === 10, `估算=${estimateInjectionLines(4, 150)}`);
-    } finally {
-        // 还原存回原值（不存 readDomain 的归一投影：那会把夹具没写过的默认
-        // 字段补进存储，与「本区不留残」的纪律相悖）
-        setGlobal(GLOBAL_CHOICE_KEY, saved);
-    }
-}
-
-/**
- * 1.5) 池 asset（只读资产）：内置池静态形状＋syncAssetPool 行为机判。
- */
-function runAssetPoolChecks(): void {
-    // ---- 静态形状（纯函数，不依赖存储态）----
-    const { masterPool } = buildAssetPool();
-    check('asset：内置池 57 个风格名（冻结名单制版）', masterPool.length === 57, `实际 ${masterPool.length}`);
-    const names = new Set(masterPool.map(e => e.name));
-    check('asset：风格名全池唯一（名字即内容，id 是下标生成的派生值）', names.size === masterPool.length && masterPool[0].id === 'asset-1', `唯一 ${names.size}/${masterPool.length} 首条 ${masterPool[0]?.id}`);
-    // 数据形状干净：条目池时代的 type/content/category/pinned 键整体退役
-    check(
-        'asset：数据形状干净（条目无 type/content/category/pinned 旧键）',
-        masterPool.every(e => !('type' in e) && !('content' in e) && !('category' in e) && !('pinned' in e)),
-        `带旧键条目 ${masterPool.filter(e => 'type' in e || 'content' in e || 'category' in e || 'pinned' in e).length}`,
-    );
-
-    // ---- 同步行为（存储态驱动）----
-    const resetPool = () => {
-        choiceStorage.writeDomain(d => {
-            d.pool = { masterPool: [] };
-        });
-    };
-    // 首次同步：空池覆盖为 57 条并标记 assetVersion（gen 不动）
-    resetPool();
-    syncAssetPool();
-    let domain = choiceStorage.readDomain();
-    check('asset 首次同步：空池覆盖为 57 条并标记 assetVersion', domain.pool.masterPool.length === 57 && domain.pool.assetVersion === ASSET_POOL_VERSION, `条目 ${domain.pool.masterPool.length} v=${String(domain.pool.assetVersion)}`);
-    // 连续两次 sync 幂等：池内容逐字一致且版本标记稳定——ASSET_POOL_VERSION
-    // 与 json version 脱钩时第二次 sync 会重写池/改标记，此处即红
-    const snapshotBefore = JSON.stringify(domain.pool.masterPool);
-    syncAssetPool();
-    domain = choiceStorage.readDomain();
-    check(
-        'asset 幂等同步：连续两次 sync 池内容逐字一致且版本标记稳定',
-        JSON.stringify(domain.pool.masterPool) === snapshotBefore && domain.pool.assetVersion === ASSET_POOL_VERSION,
-        `v=${String(domain.pool.assetVersion)}`,
-    );
-    // 内容污染＋版本变更（assetVersion 指向旧版本）→ 同步全量恢复、不动 gen
-    // （gen 不动用 oversamplePct 哨兵证明：同步前后同值）
-    const savedPct = domain.gen.oversamplePct;
-    choiceStorage.updateGenParams({ oversamplePct: 123 });
-    choiceStorage.writeDomain(d => {
-        d.pool.masterPool.push({ id: 'smoke-junk', name: '垃圾' });
-        d.pool.assetVersion = 0;
-    });
-    syncAssetPool();
-    domain = choiceStorage.readDomain();
-    const genUntouched = choiceStorage.readDomain().gen.oversamplePct === 123;
-    choiceStorage.updateGenParams({ oversamplePct: savedPct });
-    check(
-        'asset 版本变更：污染池全量恢复（垃圾清除、gen 不动）',
-        domain.pool.masterPool.length === 57 && !domain.pool.masterPool.some(e => e.id === 'smoke-junk') && domain.pool.assetVersion === ASSET_POOL_VERSION && genUntouched,
-        `条目 ${domain.pool.masterPool.length} v=${String(domain.pool.assetVersion)} gen不动=${String(genUntouched)}`,
-    );
-
+function runGenParamChecks(): void {
     // gen 数值键钳制（值域单源 GEN_PARAM_LIMITS，normalize 与设置页控件同源）：
-    // 手改存档的越界/非数值经任一读写通道钳回——count 会进 {{count}} 占位符与
-    // 抽池计算，穿透＝NaN 池量与文不对题的提示词。
+    // 手改存档的越界/非数值经任一读写通道钳回——count 会进 {{count}} 占位符，
+    // 穿透＝越界值直落提示词。
     choiceStorage.updateGenParams({ count: 99 as unknown as number, minChars: -5, maxChars: 99999 });
     const clamped = choiceStorage.readDomain().gen;
     choiceStorage.updateGenParams({ count: 'abc' as unknown as number });
@@ -266,48 +118,6 @@ function runAssetPoolChecks(): void {
         DEFAULT_GEN_PARAMS.transitionSeat === true && seatOff && seatBadBackOn && choiceStorage.readDomain().gen.transitionSeat === true,
         `显式关=${String(seatOff)} 坏值回开=${String(seatBadBackOn)} 缺省=${String(DEFAULT_GEN_PARAMS.transitionSeat)}`,
     );
-}
-
-/** 3) 注入：pool_entries 模块的候选风格呈现与空态（池规则并入模板，独立段已删）。 */
-function runInjectionChecks(): void {
-    const config = DEFAULT_PROMPT_CONFIGS.choice;
-    const supply: PoolInjectionSupply = { drawn: ['轻喜剧', '口是心非'] };
-    const result = assembleMessages(config.modules, { ...syntheticSources(), poolInjection: supply });
-    const allText = result.messages.map(m => m.content).join('\n');
-    const segment = allText.slice(allText.indexOf('<pool_entries>'), allText.indexOf('</pool_entries>'));
-
-    check('池注入：pool_entries 段在场＋【候选风格】头句', allText.includes('<pool_entries>') && allText.includes('【候选风格】'));
-    check('池注入：候选风格逐名编号渲染（1. 轻喜剧）', segment.includes('1. 轻喜剧') && segment.includes('2. 口是心非'));
-    // 旧条目形态清零：分区标签不再存在；编号行内无全角冒号（旧形态 type：content
-    // 拼行的判据——段首句以冒号收尾，段级 includes('：') 判不了）
-    check(
-        '池注入：旧条目形态清零（无【固定条目】/【候选条目】分区、编号行无 type：content 拼行）',
-        !allText.includes('【固定条目】') && !allText.includes('【候选条目】') && !/^\d+\. .+：/m.test(segment),
-        `段级编号行带冒号=${String(/^\d+\. .+：/m.test(segment))}`,
-    );
-
-    // 池规则不再独立注入——<pool_rules> 退役段缺席，规则并入 <rules> 模板段
-    // （同一约束每请求只出现一份）。词面归模板正文，不进机器锁。
-    check(
-        '池规则并入：无 <pool_rules> 独立段，<rules> 模板段在场',
-        !allText.includes('<pool_rules>') && allText.includes('<rules>'),
-    );
-
-    const entTrace = result.trace.find(t => t.moduleId === 'inject_pool_entries');
-    check('池注入：trace 留痕（候选风格 N 个）', entTrace?.injected === true && entTrace.note.includes('候选风格 2 个'), `note=${entTrace?.note ?? '（无 trace）'}`);
-    check('池规则模块已从模板移除（trace 无 inject_pool_rules 条目）', !result.trace.some(t => t.moduleId === 'inject_pool_rules'));
-
-    // 空态：null 供给＝池整体未启用；空名单＝池为空
-    const nullResult = assembleMessages(config.modules, { ...syntheticSources(), poolInjection: null });
-    const nullEnt = nullResult.trace.find(t => t.moduleId === 'inject_pool_entries');
-    check('空池跳过＋trace note（无池数据＝池未启用）', nullEnt?.injected === false && nullEnt.note.includes('池未启用'), `note=${nullEnt?.note ?? '（无 trace）'}`);
-    const emptyResult = assembleMessages(config.modules, { ...syntheticSources(), poolInjection: { drawn: [] } });
-    const emptyEnt = emptyResult.trace.find(t => t.moduleId === 'inject_pool_entries');
-    check('空引用跳过＋trace note（池为空）', emptyEnt?.injected === false && emptyEnt.note.includes('本聊天池为空'), `note=${emptyEnt?.note ?? '（无 trace）'}`);
-
-    // dump 全文打印：smoke.mjs 的标记断言（<pool_entries>）在此收口
-    console.info('=== 池注入 dump（默认模板＋池供给）===');
-    console.info(renderDump(result));
 }
 
 /** 发送面捕获桩（scripts/smoke.mjs 注入；装卸与 DOM 形态理由见该文件）。 */
@@ -344,8 +154,6 @@ async function runAutoGenerateChecks(): Promise<void> {
         return;
     }
     check('自动生成：冒烟 stub 在场', true);
-    // 池态对齐真实启动：asset 同步在场（前序 asset 区结尾池=asset 全量）
-    syncAssetPool();
     // 服务商与 choice 行档案在场（stub fetch 在 smoke.mjs 注入）——
     // 记录原态，收尾统一还原
     const savedEndpoints = readApiDomain();
@@ -419,10 +227,6 @@ async function runAutoGenerateChecks(): Promise<void> {
         await new Promise(r => setTimeout(r, 20));
     }
     check('自动生成：stub 端点回固定 JSON → 4 条选项落到锚楼存档', store.phase === 'idle' && readFloorOptions(latestAssistantFloorIndex() ?? -1)?.options.length === 4, `phase=${store.phase} count=${readFloorOptions(latestAssistantFloorIndex() ?? -1)?.options.length ?? 0} error=${store.error}`);
-    // 生成管线现场抽取池：drawPoolInjection 直吃 asset 全量池（57 风格纯随机
-    // 抽取——不锁具体风格名，锁「编号行 ≥count」的形状）
-    const styleLines = store.lastDump.match(/^\d+\. \S+$/gm)?.length ?? 0;
-    check('自动生成：生成管线现场抽取池（dump 候选风格编号行可见）', store.lastDump.includes('<pool_entries>') && styleLines >= 4, `编号行=${styleLines}`);
     // 外部注入全自动链路（stub context 槽位 → sources
     // 自动收集 → engine → dump）。stub_memory 先插入但 depth 4、
     // stub_anchor 后插入但 depth 0——排序断言只有真的按 depth 升序排
@@ -782,7 +586,7 @@ function runAssemblyChecks(): string {
     const noSlot = assembleMessages(config.modules, { ...sources, externalSlots: [] });
     const noSlotTrace = noSlot.trace.find(t => t.moduleId === 'inject_external_slot');
     const noSlotText = noSlot.messages.map(m => m.content).join('\n');
-    // 判「段缺席」按段判不按子串：慢热闸规则正文里合法引用了这个标签名
+    // 判「段缺席」按段判不按子串：规则正文可能合法引用这个标签名
     // （指代别的插件写入的记忆），子串判据会把「规则提到它」误判成
     // 「段在场」。
     check('外部槽位无供给＝段缺席不报错（trace 留痕）', !segmentTagsIn(noSlotText).includes('external_memory') && noSlotTrace?.injected === false && noSlotTrace.note.includes('无可用槽位'), `note=${noSlotTrace?.note ?? '（无 trace）'}`);
@@ -796,7 +600,7 @@ function runAssemblyChecks(): string {
         assemblyTags.every(tag => ASSEMBLY_SEGMENT_TAGS.includes(tag)),
         `标签=${assemblyTags.join(',')}`,
     );
-    // 模板正文引用的段标签（如慢热闸提 <external_memory>、任务指令提
+    // 模板正文引用的段标签（如任务指令提
     // <persona>/<current_scene>）必须指向已登记段：标签名由 engine 的
     // wrapTag 拥有、模板文本手写引用，两处无编译期关联——engine 改标签
     // 名时这条把规则里的静默悬空引用拦下来
@@ -808,7 +612,7 @@ function runAssemblyChecks(): string {
         `引用=${templateTagRefs.join(',')}`,
     );
     check('占位符替换（{{user}}/{{char}}/{{count}}）', !allText.includes('{{user}}') && !allText.includes('{{char}}') && !allText.includes('{{count}}') && allText.includes('王玉') && allText.includes('林霜'));
-    // 写作规则的措辞面（见分晓拍/慢热闸/平行分支/风格轴/直球位等）不进机器
+    // 写作规则的措辞面（见分晓拍/平行分支/方向措辞等）不进机器
     // 锁：模板正文属产品迭代面，散文回归归 diff 评审——机器只守结构契约
     // （段标签/占位符/退役符号/条数基数）与行为面。
     const fewShot = config.modules.find(m => m.id === 'few_shot');
@@ -836,13 +640,6 @@ function runAssemblyChecks(): string {
     const offResult = assembleMessages(modulesOff, sources);
     const extTrace = offResult.trace.find(t => t.moduleId === 'inject_external_slot');
     check('模块开关优先（关掉后不注入）', extTrace?.injected === false, `note=${extTrace?.note ?? '（无 trace）'}`);
-
-    // 池交付面锁：风格名即池条目全部内容，扫题材词表防硬编码残留——池是
-    // 数据文件不是模板正文，数据质量可机判。模板侧措辞不在此锁（见上）。
-    const { masterPool } = buildAssetPool();
-    const BANNED = ['商队', '义体', '尸群', '丧尸', '公会', '师门', '末世', '辐射', '黑客', '修炼', '境界', '法宝', '灵根', '战技', '魔法', '江湖', '内力', '骑士', '精灵', '星舰', '机甲', '异能', '学院', '神殿', '祭坛', '神明', '侦探', '宫廷', '王朝', '战斗异能', '权谋斗争', '末日生存', '校园职场', '奇幻冒险', '科幻未来', '推理调查'];
-    const bannedHits = (w: string) => masterPool.some(e => e.name.includes(w));
-    check('asset：无题材硬编码残留（题材词表零命中）', !BANNED.some(bannedHits), BANNED.filter(bannedHits).join('/'));
 
     const traceText = renderTraceCompact(result);
     console.info(`[choice-smoke] trace: ${traceText}`);
@@ -1034,7 +831,7 @@ function runParseChecks(): void {
     );
 
     // 锚点前先出现「非键形态的 "options" 词」而真契约在后：不得短路放弃
-    // （候选不成立须继续后扫——短路会让本该恢复的选项连坐作废）。
+    // （先行命中不成立须继续后扫——短路会让本该恢复的选项连坐作废）。
     // 形态须以 { 开头才进对象契约分支：散文前缀走的是守门路径，测不到锚点。
     const lateAnchor = '{"note":"options","options":[{"title":"甲","content":"甲事"},{"title":"乙","content":"乙事"}';
     const lateReport = parseOptions(lateAnchor, 4);
@@ -1333,7 +1130,7 @@ const RECOVERY_VALID_JSON = JSON.stringify({ options: [
 /**
  * 空正文失败面机判（上游思考模式「答案写进思维链、正文零字节、finish_reason
  * 仍报 stop」形态，deepseek-ai/DeepSeek-V3 #1673；用户裁决保思考、宁多重试）：
- * ①回收器只认思维链里末个 "options":[…] 字面量（草稿/格式说明/候选清单
+ * ①回收器只认思维链里末个 "options":[…] 字面量（草稿/格式说明/未定稿清单
  * `[标题]` 都不采）；②传输层把思维链通道接住（流式 delta.reasoning_content
  * 累积、finish_reason 入记录）；③端到端：正文空＋思维链有 JSON → 回收成功、
  * 不补发、记录 recovery=reasoning；④正文空＋思维链无 JSON → 同配置补发一次
@@ -1342,14 +1139,14 @@ const RECOVERY_VALID_JSON = JSON.stringify({ options: [
  */
 async function runReasoningRecoveryChecks(): Promise<void> {
     // ① 回收器纯函数面
-    const draft = '{"options":[{"title":"草稿","content":"被否掉的候选"}]}';
+    const draft = '{"options":[{"title":"草稿","content":"被否掉的草稿"}]}';
     const reasoning = `用户要 3 条选项。先想想……格式是 {"options":[...]}，字段 title/content。\n草稿：${draft}\n不对，语气太干了，重写：\n最终答案：\n${RECOVERY_VALID_JSON}\n就这些。`;
     const recovered = recoverOptionsFromReasoning(reasoning, 3);
     check('思维链回收：只认末个 "options":[…] 字面量（前面的草稿/格式说明不采），走同一解析链得 3 条',
         recovered !== null && recovered.path === 'json' && recovered.options.length === 3 && recovered.options[0]?.title === '推门而入',
         `report=${recovered ? `${recovered.path}/${recovered.options.map(o => o.title).join(',')}` : 'null'}`);
-    const proseOnly = '候选：[推门] [离开] [敲三下]\n还得再想想，没定稿。';
-    check('思维链回收：无 JSON 定稿（只有候选清单 [标题] 散文）→ null，不拿括号回退凑数（回收错的比补发一次更糟）',
+    const proseOnly = '备选：[推门] [离开] [敲三下]\n还得再想想，没定稿。';
+    check('思维链回收：无 JSON 定稿（只有备选清单 [标题] 散文）→ null，不拿括号回退凑数（回收错的比补发一次更糟）',
         recoverOptionsFromReasoning(proseOnly, 3) === null && recoverOptionsFromReasoning('', 3) === null,
         `prose=${JSON.stringify(recoverOptionsFromReasoning(proseOnly, 3))}`);
 
@@ -1415,7 +1212,7 @@ async function runReasoningRecoveryChecks(): Promise<void> {
         globalThis.fetch = (async () => {
             calls4++;
             return calls4 === 1
-                ? sseResponseOf([frameOf({ reasoning_content: '候选：[推门] [离开]，还没定稿' }), frameOf({ content: '' }, 'stop'), 'data: [DONE]\n\n'])
+                ? sseResponseOf([frameOf({ reasoning_content: '备选：[推门] [离开]，还没定稿' }), frameOf({ content: '' }, 'stop'), 'data: [DONE]\n\n'])
                 : sseResponseOf([frameOf({ content: RECOVERY_VALID_JSON }), frameOf({ content: '' }, 'stop'), 'data: [DONE]\n\n']);
         }) as unknown as typeof fetch;
         store.$reset();
@@ -1452,11 +1249,11 @@ async function runReasoningRecoveryChecks(): Promise<void> {
 }
 
 /**
- * 「转场推进」席机判（用户裁决：设 N 条＝N−1 条风格＋1 条转场，转场 content
- * 由模型按当前剧情具体写——玩家点它发出的就是这段正文）：①整理器纯函数面
- * （在场移末位／重复丢弃／缺席如实报 missing／关着原样）；②组装面四处占位符
- * 开合与风格名额 count−1/count；③端到端：漏席→同配置补发一次成功留痕、补发
- * 仍缺→按风格选项展示不扣整批、重复席只留一条、席关着模型写了也不动。
+ * 「转场推进」席机判（用户裁决：转场席是模型产物，content 由模型按当前剧情
+ * 具体写——玩家点它发出的就是这段正文）：①整理器纯函数面（在场移末位／
+ * 重复丢弃／缺席如实报 missing／关着原样）；②组装面四处占位符开合；③端到端：
+ * 漏席→同配置补发一次成功留痕、补发仍缺→按普通选项展示不扣整批、重复席
+ * 只留一条、席关着模型写了也不动。
  */
 async function runTransitionSeatChecks(): Promise<void> {
     const seat = (content: string): ParsedOption => ({ title: ' 转场推进 ', content });
@@ -1483,21 +1280,16 @@ async function runTransitionSeatChecks(): Promise<void> {
         off.seat === 'off' && off.options.length === 2 && off.options[1]?.title === ' 转场推进 ',
         `seat=${off.seat}`);
 
-    // ② 组装面：四处占位符与风格名额
+    // ② 组装面：四处占位符开合
     const config = DEFAULT_PROMPT_CONFIGS.choice;
-    const supply: PoolInjectionSupply = { drawn: ['轻喜剧', '口是心非'] };
     const textOf = (r: { messages: Array<{ content: string }> }): string => r.messages.map(m => m.content).join('\n');
-    const onText = textOf(assembleMessages(config.modules, { ...syntheticSources(), poolInjection: supply, transitionSeat: true }));
-    check('转场席开：规则 10 独占一行＋few-shot 末元素＋输出契约一句＋生成指令半句 全在场',
-        /\n10\. 「转场推进」恰有一条：/.test(onText) && onText.includes('{"title": "转场推进", "content": "翌日黄昏') && onText.includes('其中恰有一条 title 为「转场推进」。') && onText.includes('另写一条「转场推进」'),
-        `rule10=${String(/\n10\. 「转场推进」恰有一条：/.test(onText))} ex=${String(onText.includes('{"title": "转场推进", "content": "翌日黄昏'))}`);
-    check('转场席开：风格名额 count−1（规则 7 与候选风格头句都是 3）、规则 7 点明席位、占位符零残留',
-        onText.includes('挑选 3 个使用') && onText.includes('3 条各用 <pool_entries>') && onText.includes('剩下一条是「转场推进」（规则 10）') && !onText.includes('{{'),
-        `pool3=${String(onText.includes('挑选 3 个使用'))} rule7=${String(onText.includes('3 条各用 <pool_entries>'))}`);
-    const offText = textOf(assembleMessages(config.modules, { ...syntheticSources(), poolInjection: supply, transitionSeat: false }));
-    check('转场席关：四处展开为空（全文无「转场推进」）、风格名额回到 4、占位符零残留',
-        !offText.includes('转场推进') && offText.includes('挑选 4 个使用') && offText.includes('4 条各用 <pool_entries>') && !offText.includes('{{'),
-        `pool4=${String(offText.includes('挑选 4 个使用'))}`);
+    const onText = textOf(assembleMessages(config.modules, { ...syntheticSources(), transitionSeat: true }));
+    check('转场席开：规则 9 独占一行＋规则 7 点名席位＋few-shot 末元素＋输出契约一句＋生成指令半句 全在场、占位符零残留',
+        /\n9\. 「转场推进」恰有一条：/.test(onText) && onText.includes('{"title": "转场推进", "content": "翌日黄昏') && onText.includes('其中恰有一条 title 为「转场推进」。') && onText.includes('另写一条「转场推进」') && onText.includes('剩下一条是「转场推进」（规则 9）') && !onText.includes('{{'),
+        `rule9=${String(/\n9\. 「转场推进」恰有一条：/.test(onText))} ex=${String(onText.includes('{"title": "转场推进", "content": "翌日黄昏'))}`);
+    const offText = textOf(assembleMessages(config.modules, { ...syntheticSources(), transitionSeat: false }));
+    check('转场席关：四处展开为空（全文无「转场推进」）、占位符零残留',
+        !offText.includes('转场推进') && !offText.includes('{{'));
 
     // ③ 端到端（stub 形态仿 runReasoningRecoveryChecks）
     const savedEndpoints = readApiDomain();
@@ -1528,7 +1320,7 @@ async function runTransitionSeatChecks(): Promise<void> {
             && recA1?.ok === false && (recA1?.error ?? '').includes('转场推进') && recA2?.ok === true && recA2?.recovery === 'resend',
             `calls=${callsA} phase=${store.phase} stored=${storedA?.options.map(o => o.title).join(',') ?? '-'} recs=${runlog.records.map(r => `${String(r.ok)}/${r.recovery ?? '-'}`).join('|')}`);
 
-        // 补发仍缺 → 按风格选项展示（不扣整批）、恰补发一次、补发记录不翻失败
+        // 补发仍缺 → 按普通选项展示（不扣整批）、恰补发一次、补发记录不翻失败
         runlog.clear();
         let callsB = 0;
         globalThis.fetch = (async () => {
@@ -1539,7 +1331,7 @@ async function runTransitionSeatChecks(): Promise<void> {
         await generateOptions();
         const storedB = readFloorOptions(latestAssistantFloorIndex() ?? -1);
         const [recB1, recB2] = runlog.records;
-        check('端到端：补发仍缺席 → 恰补发一次不循环、按 2 条风格选项展示（不扣整批）、补发记录 ok 不翻失败',
+        check('端到端：补发仍缺席 → 恰补发一次不循环、按 2 条普通选项展示（不扣整批）、补发记录 ok 不翻失败',
             callsB === 2 && store.phase === 'idle' && storedB?.options.length === 2 && recB1?.ok === false && recB2?.ok === true,
             `calls=${callsB} phase=${store.phase} stored=${storedB?.options.length ?? 0} recs=${runlog.records.map(r => String(r.ok)).join('|')}`);
 
@@ -1760,11 +1552,8 @@ export async function runChoiceSmoke(): Promise<void> {
     await runReasoningRecoveryChecks();
     await runTransitionSeatChecks();
     await runTimeoutChecks();
-    console.info('=== choice 池抽取/asset 同步/注入/自动生成机判 ===');
-    runPoolChecks();
-    runPoolKnobChecks();
-    runAssetPoolChecks();
-    runInjectionChecks();
+    console.info('=== choice gen 落档口径/自动生成机判 ===');
+    runGenParamChecks();
     await runAutoGenerateChecks();
     await runFloorPersistChecks();
     await runToggleChecks();
@@ -1774,5 +1563,5 @@ export async function runChoiceSmoke(): Promise<void> {
         process.exitCode = 1;
         return;
     }
-    console.info('[choice-smoke] OK：组装注入逐项可见、占位符替换、trace 覆盖、解析回退确定性触发、debugForceRaw 生成管线接线全部通过；池抽取分布/数学、池旋钮贯通（UI 写面→normalize→resolver：候选倍率钳制/抽取量随动/gen 数值键钳制与非数回落）、asset 同步（57 风格名/纯随机/首次标记/幂等逐字一致/污染恢复）、池注入候选风格（菜单模式/aim 退役）、MESSAGE_RECEIVED 守卫链全部通过；楼层落盘（roundtrip/saveChat 通道/重 roll 作废/写侧守门/坏档回退＋ttlog 留痕/旧档 aim 读侧丢弃）与生成 toggle 两段式（启动→取消、成功落档锚楼）全部通过；生成超时与取消两语义分流（300 秒上限机判/到点按失败可见报出/外部取消仍归已取消/取消与到点竞态仍按超时报）＋未配置任务模型文案单点机判通过。');
+    console.info('[choice-smoke] OK：组装注入逐项可见、占位符替换、trace 覆盖、解析回退确定性触发、debugForceRaw 生成管线接线全部通过；gen 数值键钳制与非数回落、转场席开关落档口径、MESSAGE_RECEIVED 守卫链全部通过；楼层落盘（roundtrip/saveChat 通道/重 roll 作废/写侧守门/坏档回退＋ttlog 留痕/旧档 aim 读侧丢弃）与生成 toggle 两段式（启动→取消、成功落档锚楼）全部通过；生成超时与取消两语义分流（300 秒上限机判/到点按失败可见报出/外部取消仍归已取消/取消与到点竞态仍按超时报）＋未配置任务模型文案单点机判通过。');
 }

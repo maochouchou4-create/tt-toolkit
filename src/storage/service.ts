@@ -2,7 +2,7 @@
  * 统一设置存储（两域一层服务）。
  *
  * 域划分：
- *   - 全局域 extension_settings.ttToolkit：风格池、API 配置、
+ *   - 全局域 extension_settings.ttToolkit：API 配置、
  *     UI 偏好、nav 域标记。各内容子域自带版本机制
  *     （如 choice 域 assetVersion），顶层不再持 schema version 概念。
  *   - 角色域 character.data.extensions.ttToolkit：预留域，本仓暂无写面；

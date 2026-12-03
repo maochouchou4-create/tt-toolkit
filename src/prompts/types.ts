@@ -41,7 +41,6 @@ export type InjectionSource =
     | 'wi_depth_after'
     | 'chat_history'
     | 'external_slot'
-    | 'pool_entries'
     // ---- persona 任务注入源——内容在 PersonaAssemblySources ----
     /** persona 世界书参考（独立 system 消息，XiTa 式围栏包装）。预设 system 段
      *  源已随任务级预设选择退役（破限预设统一走传输层注入，见 apis/preset-inject）。 */

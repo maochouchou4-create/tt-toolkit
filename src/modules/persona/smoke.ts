@@ -160,7 +160,7 @@ const CATALOG_LEAF_NAMES: ReadonlySet<string> = new Set([
 const DOT_KEY_PATTERN = /[\p{Script=Han}A-Za-z0-9]+·[\p{Script=Han}A-Za-z0-9]+/gu;
 
 /**
- * 把正文里切出的「X·Y」候选还原成目录键：X 侧常带前导散文（「动手层面不会归
+ * 把正文里切出的「X·Y」片段还原成目录键：X 侧常带前导散文（「动手层面不会归
  * 技能专长·技能盲区」），从长到短试它的后缀，第一个能命中真实叶子键的即成键。
  * 全部后缀都落空则原样退回 null——那才是真的指向目录外（或者块名写错了），
  * 由判据报错，不在这里悄悄放过。

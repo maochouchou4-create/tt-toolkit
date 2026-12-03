@@ -6,10 +6,10 @@
  * 改动是拖块调序，两件事混在一处时，改装配要在一屏提示词里找落点，改正文
  * 又容易顺手碰走 order。
  *
- * order 分段：注入类 10-98（任务定义 10 → 人设 20 … 池条目 98），
+ * order 分段：注入类 10-94（任务定义 10 → 人设 20 … 外部槽位 94），
  * 规则/格式类 110-140（示例 → 写作规则 → 输出契约 → 生成指令收尾）。
- * 数组次序不按 order 排（池条目 order 98 排在规则类之前）：行为排序
- * 由引擎按 order 做，数组次序不承载行为，保持出厂形态即可。
+ * 数组次序不按 order 排：行为排序由引擎按 order 做，数组次序不承载
+ * 行为，保持出厂形态即可。
  */
 import {
     CHOICE_CORE_RULES_TEXT,
@@ -141,18 +141,6 @@ export const DEFAULT_PROMPT_CONFIGS: Record<TaskKey, PromptConfig> = {
                 order: 94,
                 enabled: true,
                 source: 'external_slot',
-            },
-            {
-                // 池条目注入：模块本体默认参与管线；槽位内容收集全自动
-                // （非空即带，见 sources.ts）：默认开＝有池数据就
-                // 在场；空池/无绑定自然跳过（trace 留痕说明原因）
-                kind: 'inject',
-                id: 'inject_pool_entries',
-                name: '池条目',
-                role: 'system',
-                order: 98,
-                enabled: true,
-                source: 'pool_entries',
             },
             {
                 kind: 'text',

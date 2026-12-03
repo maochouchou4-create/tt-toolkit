@@ -15,7 +15,7 @@ import {
     runWorldInfoScan,
     substituteMacros,
 } from '@/host';
-import type { AssemblySources, PoolInjectionSupply } from './engine';
+import type { AssemblySources } from './engine';
 
 /** 世界书深度条目分界：depth≤2 归「浅」（历史后、贴近生成点），≥3 归「深」。 */
 const WI_DEPTH_AFTER_MAXDEPTH = 2;
@@ -41,15 +41,11 @@ function currentCharacter(): CharacterCardLike | null {
     return ch ?? null;
 }
 
-/**
- * 收集一次组装所需的全部上下文。poolInjection 由调用方传入（池供给由
- * generator 现场抽取，本层只做纯收集不回读 choice 域）。
- */
+/** 收集一次组装所需的全部上下文。 */
 export async function collectAssemblySources(params: {
     count: number;
     minChars: number;
     maxChars: number;
-    poolInjection?: PoolInjectionSupply | null;
     /** 「转场推进」席开合（generator 从 choice 域读出传入；缺省关）。 */
     transitionSeat?: boolean;
 }): Promise<AssemblySources> {
@@ -129,8 +125,6 @@ export async function collectAssemblySources(params: {
         worldInfoDepthAfter: substituteMacros(depthAfter),
         history,
         externalSlots: extSlots,
-        // 池供给：调用方（generator）现场抽取后直传——null＝池未启用
-        poolInjection: params.poolInjection ?? null,
         count: params.count,
         minChars: params.minChars,
         maxChars: params.maxChars,

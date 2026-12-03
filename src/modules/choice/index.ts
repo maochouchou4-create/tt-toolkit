@@ -16,7 +16,6 @@ import { version } from '@/version';
 import { installAutoGenerate } from './auto';
 import { installFloorView } from './floor-view';
 import { toggleChoiceGeneration } from './generator';
-import { syncAssetPool } from './pool/asset';
 
 /**
  * 注册 /tt-choice-gen（幂等由 host 层重名 pre-check 保证）。
@@ -40,16 +39,14 @@ export function registerChoiceSlashCommand(): void {
  * node 冒烟路径走 initChoiceMinimal（无 DOM）。
  */
 export function initChoice(): void {
-    syncAssetPool();
     installAutoGenerate();
     registerChoiceSlashCommand();
     installFloorView();
     console.info(`[tt-toolkit][choice] 选项楼层化已初始化 v${version}（楼层渲染器＋生成命令）`);
 }
 
-/** node 冒烟最小初始化：asset 池同步＋自动生成守卫＋命令注册，不碰 DOM。 */
+/** node 冒烟最小初始化：自动生成守卫＋命令注册，不碰 DOM。 */
 export function initChoiceMinimal(): void {
-    syncAssetPool();
     installAutoGenerate();
     registerChoiceSlashCommand();
 }
@@ -59,4 +56,3 @@ export { assembleCurrent } from './generator';
 export { parseOptions, DEBUG_MALFORMED_RAW } from './parse';
 export { useChoiceSettingsStore } from './settings';
 export { DEFAULT_GEN_PARAMS, GEN_PARAM_LIMITS, type ChoiceGenParams } from './api';
-export { OVERSAMPLE_LIMITS } from './pool/resolver';

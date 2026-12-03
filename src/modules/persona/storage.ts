@@ -2,7 +2,7 @@
  * persona 存储域。
  *
  * 数据落点：extension_settings.ttToolkit.persona 全局域（经 storage 层
- * getGlobal/setGlobal 单通道）。域形状 normalize 纪律照 choice/pool：
+ * getGlobal/setGlobal 单通道）。域形状 normalize 纪律照 choice 域：
  * 未知字段丢弃（显式保真注释），缺字段补默认，反复读写幂等。
  *
  * 本域只剩 userContext（编辑现场）：端点身份（url/key）住统一服务商表

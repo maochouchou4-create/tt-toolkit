@@ -18,7 +18,6 @@ import {
     collectAssemblySources,
     renderDump,
     DEFAULT_PROMPT_CONFIGS,
-    type PoolInjectionSupply,
 } from '@/prompts';
 import type { ModuleTrace } from '@/prompts';
 import { useRunlogStore } from '@/modules/runlog/store';
@@ -26,7 +25,6 @@ import { choiceStorage } from './api';
 import { DEBUG_MALFORMED_RAW, applyTransitionSeat, parseOptions, recoverOptionsFromReasoning, type ParseReport } from './parse';
 import { TRANSITION_SEAT_TITLE } from '@/prompts/default-texts';
 import { clearFloorOptions, latestAssistantFloorIndex } from './persist';
-import { drawPoolInjection } from './pool/storage';
 import { useChoiceStore } from './store';
 
 /** 外部取消信号（导航「生成」键在生成中再执行＝取消）。锁由轮次持有：
@@ -108,20 +106,14 @@ export function beginGenerationCycle(): { anchorIndex: number | null; anchorMess
  * apis/preset-inject 的 composeOutbound 同一实现，与运行日志 requestText
  * 的前缀层同源）；`messages` 字段＝传输前序列（传输层在此之上补前缀）。
  * 尾部闲聊/传输前缀等「契约之外的内容」见 parse.ts 的尾部分流判据。
- *
- * 池供给在这里现场抽取（每次组装重抽，候选风格名单可能多于所需——
- * 菜单模式）——抽一次快照传给 sources/engine，prompts 层不回读 choice
- * 域（单向供给）。
  */
 export async function assembleCurrent(): Promise<{ dumpText: string; messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>; trace: ModuleTrace[] }> {
     const config = DEFAULT_PROMPT_CONFIGS.choice;
     const gen = choiceStorage.readDomain().gen;
-    const poolInjection: PoolInjectionSupply = { drawn: drawPoolInjection() };
     const sources = await collectAssemblySources({
         count: gen.count,
         minChars: gen.minChars,
         maxChars: gen.maxChars,
-        poolInjection,
         transitionSeat: gen.transitionSeat,
     });
     const result = assembleMessages(config.modules, sources);

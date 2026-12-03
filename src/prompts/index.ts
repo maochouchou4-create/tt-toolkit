@@ -15,7 +15,7 @@ export type {
     TextModule,
 } from './types';
 export { PERSONA_INJECTION_SOURCES, TASK_KEYS } from './types';
-export { assembleMessages, historyToMessages, type AssemblySources, type PersonaAssemblySources, type AssemblyResult, type HistoryEntry, type PoolInjectionSupply } from './engine';
+export { assembleMessages, historyToMessages, type AssemblySources, type PersonaAssemblySources, type AssemblyResult, type HistoryEntry } from './engine';
 export { collectAssemblySources } from './sources';
 export {
     DEFAULT_PROMPT_CONFIGS,

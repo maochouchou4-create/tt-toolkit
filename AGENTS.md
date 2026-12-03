@@ -4,7 +4,7 @@
 
 ## 这是什么
 
-TauriTavern（SillyTavern 的 Tauri 分支）的自维护扩展「TT 工具箱」：选项生成／条目池／提示词引擎／多端点 API／快速回复导航／人设管理。Vue 3 + TS + Pinia，Vite 构建，产物为 `dist/index.js` + `dist/index.css`（node 冒烟面拆按需 chunk，随仓发布但浏览器不加载；manifest.json 只引用入口两个文件，根目录再无其他入口）。
+TauriTavern（SillyTavern 的 Tauri 分支）的自维护扩展「TT 工具箱」：选项生成／提示词引擎／多端点 API／快速回复导航／人设管理。Vue 3 + TS + Pinia，Vite 构建，产物为 `dist/index.js` + `dist/index.css`（node 冒烟面拆按需 chunk，随仓发布但浏览器不加载；manifest.json 只引用入口两个文件，根目录再无其他入口）。
 
 ## 硬规矩（违反＝返工）
 
@@ -12,8 +12,7 @@ TauriTavern（SillyTavern 的 Tauri 分支）的自维护扩展「TT 工具箱�
 2. host 适配层调用宿主对象方法须保留接收者（`getPresetManager` 返回 class 实例、方法体走 this；解引用后裸调丢 this——unbound-method 门禁把关）。
 3. AFPL 纪律：参考旧 fork 源码只许借鉴概念，禁止照抄表达式。
 4. 版本链三处一致：`src/version.ts` 字面量常量 + `manifest.json` + `package.json`（smoke 尾部版本链门机判五处读数一致且＝收官版本：三处源文件＋smoke 的 EXPECTED_VERSION 共四处手改，dist 版本重建自动到位为第五处读数，不手改）。改任何 `src/` 代码必须走完「重建 dist（pnpm build）→ harness build（pnpm harness）→ 七门全绿」才能 commit（门序依赖见「七道门禁」节）。manifest 的 `minimum_client_version` 比对基准是宿主所兼容的 **ST 版本**（`CLIENT_VERSION.split(':')[1]`＝`SILLYTAVERN_COMPAT_VERSION`，TauriTavern 2.3.0 ↔ ST 1.18.0），**不是** TauriTavern 应用版本——填应用版本号宿主会拒绝激活扩展（日志报「需要 ST 客户端版本」）。
-5. 条目池唯一真相源＝`src/modules/choice/pool/default-pool.json`。改池＝改 JSON + bump version + 重建，绝不经 TT 设置面写池。
-6. 生成任务默认保原生思考（reasoning_effort high），不靠关思考/退 json 模式躲上游缺陷——用户裁决：质量优先、宁多重试。上游思考模式已知偶发「答案写进思维链、正文零字节、finish_reason=stop」（deepseek-ai/DeepSeek-V3 #1673），失败面归任务层：choice 正文空→思维链回收（只认末个 `"options":[…]` 字面量）→同配置补发一次；persona 只补发一次；两次都空才报错。传输层把正文/思维链两条通道都交给任务层并进 runlog（finishReason/reasoningText/recovery）。「思考强度＝关」发 `include_reasoning:false`（宿主对 ds v4/flash 系默认开思考，不发此键关是假的）。
+5. 生成任务默认保原生思考（reasoning_effort high），不靠关思考/退 json 模式躲上游缺陷——用户裁决：质量优先、宁多重试。上游思考模式已知偶发「答案写进思维链、正文零字节、finish_reason=stop」（deepseek-ai/DeepSeek-V3 #1673），失败面归任务层：choice 正文空→思维链回收（只认末个 `"options":[…]` 字面量）→同配置补发一次；persona 只补发一次；两次都空才报错。传输层把正文/思维链两条通道都交给任务层并进 runlog（finishReason/reasoningText/recovery）。「思考强度＝关」发 `include_reasoning:false`（宿主对 ds v4/flash 系默认开思考，不发此键关是假的）。
 
 ## 七道门禁（commit 前全绿）
 
@@ -59,7 +58,7 @@ dist 新鲜度复验（commit 后、push 前，发布批必做）：再跑一次
 
 写任何持久化数据前先定域（两域归属判据）：
 
-- **跨聊天复用**（生成参数、端点表、条目池、提示词配置……）＝全局域 `extension_settings.ttToolkit`；
+- **跨聊天复用**（生成参数、端点表、提示词配置……）＝全局域 `extension_settings.ttToolkit`；
 - **单条消息的派生数据**（该楼选项……）＝该消息 `extra.ttToolkit`——写入必须是纯数据（宿主 swipe 会 structuredClone 进新槽位）；写前做对象校验（删楼会使索引左移）、写后立即 `saveCurrentChat()`；**生成开始须主动清旧档**（宿主 `clearMessageData` 白名单不碰 `ttToolkit`，普通 regenerate 不调，宿主不会替扩展清理）；
 - 角色域 `character.data.extensions.ttToolkit` 预留，无写面。
 

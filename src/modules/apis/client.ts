@@ -251,9 +251,9 @@ async function fetchWithTimeout(url: string, init: RequestInit): Promise<Respons
 }
 
 /**
- * 拉取模型名单（双候选端点探测：base 有 /vN → base/models，否则补
+ * 拉取模型名单（双备选端点探测：base 有 /vN → base/models，否则补
  * /v1/models；次选裸 base/models）。全部失败抛错（调用方 toast），错误
- * 消息带上每个候选端点的失败原因（非 2xx 读响应体经 readUpstreamError
+ * 消息带上每个备选端点的失败原因（非 2xx 读响应体经 readUpstreamError
  * 出上游错文；网络/超时出传输层错文）——笼统一句「连接失败」会把 401
  * 密钥错报成端点连不上，排障第一步就被引歪。
  */

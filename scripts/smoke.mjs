@@ -540,7 +540,7 @@ if (!('tt-choice-gen' in globalThis.__TT_SMOKE_STUBS__.SlashCommandParser.comman
 // ---------------------------------------------------------------------------
 // PASS 行数精确断言（丢断言必须红）：check() 调用数可数，增删断言同步
 // bump 期望值。构成沿革归 git 历史，不在注释里记账。
-const CHOICE_PASS_EXPECTED = 148;
+const CHOICE_PASS_EXPECTED = 125;
 const choicePassLines = boot1Lines.filter(l => l.startsWith('[choice-smoke] PASS'));
 const choiceFailLines = boot1Lines.filter(MODULE_FAIL_LINE('choice'));
 if (choicePassLines.length !== CHOICE_PASS_EXPECTED || choiceFailLines.length > 0) {
@@ -553,11 +553,9 @@ if (dumpStart < 0) {
     failures.push('未见「组装 dump 全文」输出');
 } else {
     const dumpBody = boot1Lines.slice(dumpStart).join('\n');
-    // 池注入 dump 打印在组装 dump 之后（「池注入 dump」段），标记
-    // 断言对「dumpStart 之后」的全量输出收口——两份 dump 都算数；
-    // <pool_rules> 标记已删（池规则并入模板 <rules> 段）、<direction> 标记
-    // 已删（走向指引整链退役）
-    for (const marker of ['<persona>', '<character>', '<world_info>', '<current_scene>', '<external_memory>', '<pool_entries>', '<rules>']) {
+    // 标记断言对「dumpStart 之后」的全量输出收口；退役注入段标记已随各自
+    // 整链退役从清单删除（缺段即红——反向门由白名单收口）
+    for (const marker of ['<persona>', '<character>', '<world_info>', '<current_scene>', '<external_memory>', '<rules>']) {
         if (!dumpBody.includes(marker)) {
             failures.push(`组装 dump 缺少注入段标记 ${marker}`);
         }
@@ -803,4 +801,4 @@ if (failures.length > 0) {
     process.exit(1);
 }
 
-console.log(`[smoke] OK：dist 加载成功，roundtrip ${roundtripLines.length} 条全 PASS，探测清单已打印，nav dump 口在场，P1 回归（存量 nav 域退役字段丢弃）通过；choice 机判 ${choicePassLines.length} 条全 PASS（组装注入/解析回退＋池抽取分布/候选风格注入/自动生成守卫链＋请求超时与取消两语义分流——风格池 57 名纯随机抽、菜单模式多抽候选、aim 键退役；空正文失败面：思维链回收只认末个 options 字面量、传输层接住思维链与 finish_reason、回收成功不补发、补发一次成功留痕、两次都空指名真因；转场席：整理器四态、提示词四处占位符开合与风格名额、漏席补发一次留痕、补发仍缺按风格选项展示、重复席只留一条、席关不动；开关：显式关、坏值回开、缺省开），__TT_TOOLKIT__.prompts 全局口在场（dump 按任务，默认模板三任务键齐备）；persona 机判 ${personaPassLines.length} 条全 PASS（统一端点请求形状与 SSE/两段链端到端＋目录漂移告警（档案段收尾·载荷只计数）/生成可停止/正文空补发（首发空→补发成功留痕、补发仍空回退不循环、思考关发 include_reasoning:false）/破限注入前缀/store 互斥与显式保存点/CHAT_CHANGED 会话感知清空/档案段生成契约：「→」归属处落真键＋叶边界段宏位＋跨叶互指落真键＋叶边界段静态行形与点名/组装段：档案段零跨段引用＋「块名·叶名」全落真键＋叶边界段按本次 schema 收敛）；apis 机判 ${apisPassLines.length} 条全 PASS（任务档案批量写两行齐换/调参档保留/出站路由跟随/store 写穿 revision/删站联动收尾/noPrefill 归一兼容/路由带出 providerId 与 noPrefill/记忆复位写穿＋revision 精确自增/悬空与重复写入静默/请求配置构造器两任务同形与不发 max_tokens）；boot2 二次启动（子进程隔离整图重求值）no-op 通过（冒烟重跑 choice ${seg2ChoicePass}/persona ${seg2PersonaPass}/apis ${seg2ApisPass} 全 PASS）；退休符号 generateRaw dist 计数 0（apiSource/apiProfiles 由域结构断言保证退休）；版本链五处（version.ts/manifest.json/package.json/dist 内嵌字面量）一致＝${EXPECTED_VERSION}；产物漂移门过（dist 现产物经 transform 转换与 dist-harness/ ${expectedHarnessNames.length} 个文件逐字一致）。`);
+console.log(`[smoke] OK：dist 加载成功，roundtrip ${roundtripLines.length} 条全 PASS，探测清单已打印，nav dump 口在场，P1 回归（存量 nav 域退役字段丢弃）通过；choice 机判 ${choicePassLines.length} 条全 PASS（组装注入/解析回退＋gen 落档口径与自动生成守卫链＋请求超时与取消两语义分流；空正文失败面：思维链回收只认末个 options 字面量、传输层接住思维链与 finish_reason、回收成功不补发、补发一次成功留痕、两次都空指名真因；转场席：整理器四态、提示词四处占位符开合、漏席补发一次留痕、补发仍缺按普通选项展示、重复席只留一条、席关不动；开关：显式关、坏值回开、缺省开），__TT_TOOLKIT__.prompts 全局口在场（dump 按任务，默认模板三任务键齐备）；persona 机判 ${personaPassLines.length} 条全 PASS（统一端点请求形状与 SSE/两段链端到端＋目录漂移告警（档案段收尾·载荷只计数）/生成可停止/正文空补发（首发空→补发成功留痕、补发仍空回退不循环、思考关发 include_reasoning:false）/破限注入前缀/store 互斥与显式保存点/CHAT_CHANGED 会话感知清空/档案段生成契约：「→」归属处落真键＋叶边界段宏位＋跨叶互指落真键＋叶边界段静态行形与点名/组装段：档案段零跨段引用＋「块名·叶名」全落真键＋叶边界段按本次 schema 收敛）；apis 机判 ${apisPassLines.length} 条全 PASS（任务档案批量写两行齐换/调参档保留/出站路由跟随/store 写穿 revision/删站联动收尾/noPrefill 归一兼容/路由带出 providerId 与 noPrefill/记忆复位写穿＋revision 精确自增/悬空与重复写入静默/请求配置构造器两任务同形与不发 max_tokens）；boot2 二次启动（子进程隔离整图重求值）no-op 通过（冒烟重跑 choice ${seg2ChoicePass}/persona ${seg2PersonaPass}/apis ${seg2ApisPass} 全 PASS）；退休符号 generateRaw dist 计数 0（apiSource/apiProfiles 由域结构断言保证退休）；版本链五处（version.ts/manifest.json/package.json/dist 内嵌字面量）一致＝${EXPECTED_VERSION}；产物漂移门过（dist 现产物经 transform 转换与 dist-harness/ ${expectedHarnessNames.length} 个文件逐字一致）。`);

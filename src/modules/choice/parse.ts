@@ -187,7 +187,7 @@ function stepCursor(cursor: ScanCursor, ch: string): boolean {
  * 顶层锚点：字符串外首个「后紧跟 `:` `[`」的 `"options"` 键，返回 `[` 之后
  * 下标；无锚点 -1。
  *
- * 候选不成立时继续往后扫而非短路返回：`"options"` 可能先作为普通词出现
+ * 先行命中不成立时继续往后扫而非短路返回：`"options"` 可能先作为普通词出现
  * （正文讨论、或被引号包住的字符串值），此时真正的契约锚点还在后面——
  * 短路会让本该恢复的选项连坐作废（与「容器缺收口整批作废」同一类损失）。
  */
@@ -246,7 +246,7 @@ function scanArrayEnd(text: string, from: number): number {
  * `"options": [` 锚点，取各自配对的数组字面量，**自末向前**逐个交
  * parseOptions（末个＝模型最终定稿，前面的多半是草稿或格式说明）。
  * 只认 JSON 形态（json 路径）；整段思维链不走括号回退——思维链里的
- * `[标题]` 多半是候选清单而非定稿，回收错的比补发一次更糟（回收是零
+ * `[标题]` 多半是未定稿清单而非定稿，回收错的比补发一次更糟（回收是零
  * 成本捷径，不是放宽标准的理由）。回收不到返回 null，交上层补发。
  */
 export function recoverOptionsFromReasoning(reasoning: string, count: number): ParseReport | null {
