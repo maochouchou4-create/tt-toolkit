@@ -19,11 +19,4 @@ export const TEXT = {
     TOAST_REROLLED: '已重新生成',
     TOAST_CANCELLED: '已取消生成',
     TOAST_EMPTY_RESULT: '内容为空',
-
-    /**
-     * 策展回退简报（结果框下的简报行，warn 色）：策展段空/不可解析回退内置
-     * 骨架时的一条——用户须分得清「本次档案不是按模型定制模板生成」与
-     * 「政策没生效」（打包版无 devtools，log 里的回退痕迹看不见）。
-     */
-    SCHEMA_FALLBACK_BRIEF: '策展模板不可用，本次按内置骨架生成',
 } as const;

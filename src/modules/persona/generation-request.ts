@@ -149,9 +149,8 @@ export async function requestOnce(params: RequestOnceParams): Promise<string> {
         // （到点超时在上游传输层已转成人话错误，不在本处再分类）。
         // 宿主错误信封也走本判据：信封正文保留着上游原文（含 statusCode
         // 一类字段），故 400 家族经信封路径同样命中重试（两条带起手词的
-        // YAML 轮——策展段与档案段——均以 assistant 起手词结尾，被网关以
-        // 「末条是模型轮」拒收正是这一族，兼容重试就是为它准备的；
-        // 生成链只有这两轮，都走它）。
+        // YAML 轮以 assistant 起手词结尾，被网关以「末条是模型轮」拒收
+        // 正是这一族，兼容重试就是为它准备的；人设生成只有这一轮，走它）。
         const errLower = (err && (err instanceof Error ? err.message : err.toString()) || '').toString().toLowerCase();
         const isBadRequest = errLower.includes('400') || errLower.includes('bad request') || errLower.includes('invalid');
         if (prefill && isBadRequest) {
@@ -177,7 +176,7 @@ export async function requestOnce(params: RequestOnceParams): Promise<string> {
     // 仍报 stop；deepseek-ai/DeepSeek-V3 #1673）：同配置补发一次（用户裁决：
     // 保思考、宁多重试）。人设是长篇散文，不回收思维链——思维链里的草稿
     // 不是定稿，回收错比多等一轮更糟。首发记录翻成失败留痕「已补发」；
-    // 补发仍空由调用方的空判据报出（策展段 fail-soft 回退、档案段 finalize 抛）。
+    // 补发仍空由调用方的空判据报出（finalize 抛「API 返回为空」）。
     if (isBlankResponseContent(responseContent)) {
         const runlog = useRunlogStore();
         if (lastRunId !== null) runlog.markFailed(lastRunId, '正文为空（答案可能写进了思维链），已自动补发一次');
@@ -186,7 +185,7 @@ export async function requestOnce(params: RequestOnceParams): Promise<string> {
         // 补发期间的超时/取消/网络错误与首发同口径归类（classifyFailure 恒抛），不裸冒泡
         const resent = await doRequest(promptArray).catch(classifyFailure);
         // 补发仍空：这条也翻失败（空正文记成 ok 会让日志里两次「成功」却没结果）；
-        // 补发有正文：标 resend。后续处置归调用方（策展/档案段空判据）
+        // 补发有正文：标 resend。后续处置归调用方（finalize 空判据）
         if (lastRunId !== null) {
             if (isBlankResponseContent(resent)) runlog.markFailed(lastRunId, '正文为空（补发仍空）');
             else runlog.enrich(lastRunId, { recovery: 'resend' });

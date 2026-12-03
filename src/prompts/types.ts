@@ -13,17 +13,16 @@ export type PromptRole = 'system' | 'user' | 'assistant';
 
 /**
  * 提示词任务键（引擎多任务化）。各生成管线各自持一套
- * PromptConfig——choice（选项生成）、persona 两段（策展 schema、按
- * schema 填充人设）。任务集形态 Record<TaskKey, PromptConfig>
+ * PromptConfig——choice（选项生成）、persona_gen（单段生成人设）。
+ * 任务集形态 Record<TaskKey, PromptConfig>
  * （DEFAULT_PROMPT_CONFIGS，代码常量，无存储面）。
  *
- * 键数与「一次生成发几轮」不是一回事：人设链发两轮（策展 schema → 按 schema
- * 填充），两轮各占一个任务键。
+ * 人设链单段一次调用，一个任务键。
  */
-export type TaskKey = 'choice' | 'persona_curator' | 'persona_gen';
+export type TaskKey = 'choice' | 'persona_gen';
 
 /** 全部任务键（DEFAULT_PROMPT_CONFIGS 的键集；排障口按任务分派以此为准）。 */
-export const TASK_KEYS: readonly TaskKey[] = ['choice', 'persona_curator', 'persona_gen'];
+export const TASK_KEYS: readonly TaskKey[] = ['choice', 'persona_gen'];
 
 /**
  * 注入源标识。每个注入模块绑定一个源；源内容由组装时的
@@ -47,7 +46,7 @@ export type InjectionSource =
     /** persona 世界书参考（独立 system 消息，XiTa 式围栏包装）。预设 system 段
      *  源已随任务级预设选择退役（破限预设统一走传输层注入，见 apis/preset-inject）。 */
     | 'persona_wi';
-    // 角色卡信息/开场白/用户请求/策展 schema 四件不再走注入源：数据面字段
+    // 角色卡信息/开场白/用户请求/骨架四件不再走注入源：数据面字段
     // 在 PersonaAssemblySources、占位符填充链（fillPersonaPlaceholders）
     // 独立存活。
 

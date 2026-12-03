@@ -128,7 +128,6 @@ async function executeGeneration(store: PersonaStore, run: LastRunDescriptor, ap
             signal,
         });
         store.resultText = result.profile;
-        store.schemaFallback = result.schemaFallback;
         store.persistUserContext();
         if (successToast) toast(successToast);
     } catch (err) {
@@ -149,13 +148,6 @@ export const usePersonaStore = defineStore('tt-persona', {
             requestText: domain.userContext.request,
             resultText: domain.userContext.result,
             /**
-             * 最近一次结果的策展回退标记（内存态，不落域——UI 文案不是档案
-             * 数据，落进 userContext 就会经 upsertPersona 进宿主
-             * persona_description、经 inject_persona 进此后每一轮对话。它描述
-             * 「结果框里这份档案怎么来的」，随生成成功更新、随清空/读回旧档
-             * 复位）。UI 简报行消费。
-             */
-            schemaFallback: false,
             /** 生成互斥与进度文案。 */
             isProcessing: false,
             processingLabel: '',
@@ -197,8 +189,6 @@ export const usePersonaStore = defineStore('tt-persona', {
             const domain = readPersonaDomain();
             this.requestText = domain.userContext.request;
             this.resultText = domain.userContext.result;
-            // 读回来的是上一会话落盘的结果，策展回退标记复位（内存态不落域）。
-            this.schemaFallback = false;
         },
 
         /**
@@ -252,7 +242,7 @@ export const usePersonaStore = defineStore('tt-persona', {
 
         // ---------------- 人设分区：生成/重 roll ----------------
 
-        /** 生成（两轮链：策展→填充）。互斥：isProcessing 期间静默忽略。 */
+        /** 生成（单段一次调用填充）。互斥：isProcessing 期间静默忽略。 */
         async generate() {
             if (this.isProcessing) return;
             const api = buildApiConfig();
@@ -317,8 +307,6 @@ export const usePersonaStore = defineStore('tt-persona', {
         clearAll() {
             this.requestText = '';
             this.resultText = '';
-            // 回退标记随结果一起复位（结果框空了，它描述的那份档案不存在了）。
-            this.schemaFallback = false;
             this.lastRun = null;
             this.persistUserContext();
         },

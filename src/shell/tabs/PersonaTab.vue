@@ -35,15 +35,6 @@
         rows="12"
       />
 
-      <!-- 简报行（文案在 strings.ts 的 TEXT）。文案不进结果框：结果框经
-           upsertPersona 进宿主 persona_description、经 inject_persona 进
-           此后每一轮对话，一行 UI 文案混进去就是每轮提示词里都漂着它。
-           行内只有策展回退这一条罕见诊断（v-if＝回退才出现）——审稿简报
-           退役后没有常驻内容可留，为「高度不跳变」养一条空行＝补偿零件。
-           字号/弱化/警示色走 TTStatus 原语，本 tab 只管它作为一行的位置。 -->
-      <div v-if="store.schemaFallback" class="tt-persona-brief">
-        <TTStatus tone="warn">{{ TEXT.SCHEMA_FALLBACK_BRIEF }}</TTStatus>
-      </div>
     </TTCard>
 
     <!-- ================= 分组：生成参考 ================= -->
@@ -64,8 +55,8 @@
 </template>
 
 <script setup lang="ts">
-import { TEXT, usePersonaStore } from '@/modules/persona';
-import { TTCard, TTField, TTStatus } from '@/shell/ui';
+import { usePersonaStore } from '@/modules/persona';
+import { TTCard, TTField } from '@/shell/ui';
 
 const store = usePersonaStore();
 
@@ -111,12 +102,6 @@ function onGreetingChange(event: Event): void {
 
 .tt-persona-area--result {
     min-height: 12em;
-}
-
-/* 简报行：只留行块位置（上边距；TTStatus 根元素是行内 span，块级行位归本类），
-   字号与弱化由 TTStatus 原语承担 */
-.tt-persona-brief {
-    padding: var(--tt-sp-1) 0 0;
 }
 
 /* 生成参考分组标题：自持一行区块名（原 details>summary 去交互态） */

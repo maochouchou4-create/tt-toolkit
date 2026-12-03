@@ -19,7 +19,6 @@ import type {
 } from './types';
 import { PERSONA_INJECTION_SOURCES } from './types';
 import { GUIDE_CLAUSE_TEXT, GUIDE_INSTRUCTION_TEXT } from './default-texts';
-import { definitionRowKeysFromSchema, renderCatalogDefinitions } from '@/modules/persona/catalog';
 
 /** 聊天历史条目（原始 user/assistant 楼层；<current_scene> 包裹在引擎内做）。 */
 export interface HistoryEntry {
@@ -62,11 +61,11 @@ export interface AssemblyResult {
 }
 
 /**
- * persona 两任务（策展＋填充）的组装供给。与 AssemblySources
+ * persona 单任务（persona_gen）的组装供给。与 AssemblySources
  * 平行的独立接口：persona 管线的注入面与 choice 完全不同（角色卡全量
- * 文本/世界书参考/用户请求/schema——不是 choice 的分段标签注入），共用
+ * 文本/世界书参考/用户请求/骨架——不是 choice 的分段标签注入），共用
  * 一个接口会让两边互相背对方不需要的字段。收集由 persona 调用方完成
- * （宿主数据与任务运行态——策展 schema、用户请求都是运行时才知道的）。
+ * （宿主数据与任务运行态——用户请求是运行时才知道的）。
  */
 export interface PersonaAssemblySources {
     /** 世界书参考（XiTa 式围栏包装后的文本；空＝无世界书） */
@@ -77,8 +76,8 @@ export interface PersonaAssemblySources {
     greetings: string;
     /** 用户请求包装块（{{input}} 与 {{userRequirements}} 同源） */
     userRequest: string;
-    /** 策展产出 schema（包装后；策展失败回退默认模板时仍非空） */
-    curatedSchema: string;
+    /** 目标骨架（包装后；固定骨架＝目录渲染，恒非空） */
+    skeleton: string;
     /** 占位符值（{{user}}/{{char}}） */
     userName: string;
     charName: string;
@@ -102,10 +101,8 @@ function isPersonaSource(source: InjectionSource): source is PersonaInjectionSou
  * （{{charInfo}}/{{greetings}}/{{template}}/{{input}}/{{userRequirements}}），
  * 原样保留——键名即管线接口，改名＝破坏模板兼容。
  *
- * {{catalog_definitions}} 是本仓自有的第二个档案段占位符，与 fork 那批不同：
- * 它的值本次请求现算（按 sources.curatedSchema 收敛出该守边界的叶），落不进
- * 默认模板字面量——模板里放全量行时，每次请求都要为本次 schema 里不可能
- * 出现的键白付一遍边界文字，且这份负担随目录增长只增不减。
+ * {{template}} 由调用方（生成链）填目标骨架——固定骨架＝目录渲染；dump
+ * 无从得知运行时输入时以空串呈现模板形状。
  */
 function fillPersonaPlaceholders(content: string, sources: PersonaAssemblySources): string {
     return content
@@ -113,8 +110,7 @@ function fillPersonaPlaceholders(content: string, sources: PersonaAssemblySource
         .replaceAll('{{char}}', sources.charName || '角色')
         .replaceAll('{{charInfo}}', sources.charInfo)
         .replaceAll('{{greetings}}', sources.greetings)
-        .replaceAll('{{template}}', sources.curatedSchema)
-        .replaceAll('{{catalog_definitions}}', renderCatalogDefinitions(definitionRowKeysFromSchema(sources.curatedSchema)))
+        .replaceAll('{{template}}', sources.skeleton)
         .replaceAll('{{input}}', sources.userRequest)
         .replaceAll('{{userRequirements}}', sources.userRequest);
 }
@@ -134,7 +130,7 @@ function resolvePersonaInjectContent(
             return sources.wiText.trim()
                 ? { content: sources.wiText, note: '世界书参考' }
                 : { content: '', note: '世界书参考为空' };
-        // 角色卡信息/开场白/用户请求/策展 schema 四件不走注入源：
+        // 角色卡信息/开场白/用户请求/骨架四件不走注入源：
         // 数据面字段在 PersonaAssemblySources、占位符填充链独立存活。
         default:
             return { content: '', note: `未知 persona 注入源 ${source}` };

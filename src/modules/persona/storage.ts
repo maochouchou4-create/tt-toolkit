@@ -46,8 +46,8 @@ function normalizeString(value: unknown, fallback: string): string {
 }
 
 function normalizeUserContext(value: unknown): UserContext {
-    // 逐字段重建：旧形状的 template/curatedSchema/hasResult 字段丢弃
-    // （前两者已淘汰；hasResult 可由 result 派生，恒真值不落盘）
+    // 逐字段重建：旧形状的 template/hasResult 字段丢弃
+    // （template 是已淘汰的旧字段；hasResult 可由 result 派生，恒真值不落盘）
     const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
     return {
         request: normalizeString(raw.request, ''),

@@ -19,7 +19,6 @@ export { assembleMessages, historyToMessages, type AssemblySources, type Persona
 export { collectAssemblySources } from './sources';
 export {
     DEFAULT_PROMPT_CONFIGS,
-    PERSONA_CURATOR_TASK_HEAD,
     PERSONA_GEN_TASK_HEAD,
 } from './defaults';
 export { renderDump, renderTraceCompact } from './dump';

@@ -1349,7 +1349,7 @@ async function runTransitionSeatChecks(): Promise<void> {
 
 /**
  * 生成超时机判（统一超时原语在 choice 路径上的四个事实）：①装的是 300 秒
- * 那一档（不是别的数，也不是不装）；②到点按失败可见报出（错误态＋runlog），
+ * 那一档（不是别的数，也不是没装）；②到点按失败可见报出（错误态＋runlog），
  * 不误报「已取消」；③外部取消仍归「已取消」；④取消与到点的竞态（取消先到）
  * 仍按超时报。③④必须成对：只钉③，「aborted 就报已取消」的写法照样全绿，
  * 而真实端点上用户会在毫秒内看到一句他没按过的「已取消」。
@@ -1399,7 +1399,7 @@ async function runTimeoutChecks(): Promise<void> {
         store.$reset();
         await generateOptions();
         const timeoutRecord = runlog.records[runlog.records.length - 1];
-        check('生成超时：choice 请求装的是 300 秒上限（定时器延时机判——不是别的数，也不是不装）',
+        check('生成超时：choice 请求装的是 300 秒上限（定时器延时机判——不是别的数，也不是没装）',
             TASK_PARAMS.choice.timeoutSec === 300 && delays.includes(300_000),
             `timeoutSec=${TASK_PARAMS.choice.timeoutSec} delays=${JSON.stringify(delays)}`);
         check('生成超时：到点按失败可见报出（错误态带「请求超时（300 秒）」、runlog 记 ok=false），不误报「已取消」',

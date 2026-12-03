@@ -1,5 +1,5 @@
 /**
- * 默认模板的模块装配（三任务：choice 选项生成＋persona 两段——策展/填充）。
+ * 默认模板的模块装配（两任务：choice 选项生成＋persona 人设填充，单段）。
  * 模板正文与目录派生原语在 default-texts.ts。
  *
  * 这里只回答「哪些模块、按什么顺序」：正文改版要逐字斟酌，装配改动是
@@ -16,7 +16,6 @@ import {
     CHOICE_OUTPUT_FORMAT_TEXT,
     CHOICE_TASK_INSTRUCTION_TEXT,
     CHOICE_TASK_TEXT,
-    PERSONA_CURATOR_PROMPT,
     PERSONA_GEN_PROMPT,
 } from './default-texts';
 import type { PromptConfig, TaskKey } from './types';
@@ -24,7 +23,6 @@ import type { PromptConfig, TaskKey } from './types';
 // 正文侧的对外面（任务头与判据词表）经此转出：消费方认的是 '@/prompts'
 // 或 '@/prompts/defaults' 这一个模块名，拆开后它们的 import 面不变。
 export {
-    PERSONA_CURATOR_TASK_HEAD,
     PERSONA_GEN_TASK_HEAD,
 } from './default-texts';
 
@@ -153,28 +151,6 @@ export const DEFAULT_PROMPT_CONFIGS: Record<TaskKey, PromptConfig> = {
                 name: '生成指令',
                 role: 'user',
                 content: CHOICE_TASK_INSTRUCTION_TEXT,
-            },
-        ],
-    },
-    persona_curator: {
-        id: 'default',
-        name: '默认',
-        modules: [
-            // persona 前缀模块：世界书参考（role system）。预设 system 段源已随任务级
-            //  预设选择退役——预设影响统一走传输层破限注入（apis/preset-inject）。
-            {
-                kind: 'inject',
-                id: 'inject_persona_wi',
-                name: '世界书参考',
-                role: 'system',
-                source: 'persona_wi',
-            },
-            {
-                kind: 'text',
-                id: 'curator_prompt',
-                name: '策展指令',
-                role: 'user',
-                content: PERSONA_CURATOR_PROMPT,
             },
         ],
     },

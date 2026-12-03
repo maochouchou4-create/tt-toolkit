@@ -8,18 +8,21 @@
  * 归属落在这里，两条链单向引用，不成环。
  */
 
-import { isStrictKeyLine } from './yaml';
 
-/**
- * 起手词围栏（全模块唯一定义）：策展段起手词、档案段首键起手词、以及剥
- * 围栏时的「模型有没有把起手词带回来」判据都从它派生。三处各写一份字面
- * 量时，围栏形态一改就会静默漏判补回——补回首行判错不报错，只把坏结构
- * 送进下一段。
- */
+/** 起手词围栏（全模块唯一定义）：档案段首键起手词与剥围栏时的「模型有没有把起手词带回来」判据都从它派生。两处各写一份字面量时，围栏形态一改就会静默漏判补回——补回首行判错不报错，只把坏结构送进下一段。 */
 export const PREFILL_FENCE = '```yaml';
 
-/** 策展段起手词：只要围栏头（schema 的全部块键由模型自己续写）。 */
-export const PREFILL_SCHEMA = PREFILL_FENCE + '\n';
+/**
+ * 严格键行判定（键: 值形态）：续写落在首块的叶上时首行是它。键名排除
+ * 子句标点（中英文逗号句号问叹分号顿号、引号、省略号）——散文句天然带
+ * 这些标点，YAML 键名不会，「好的，以下是为你定制的档案：」这类散言前导
+ * 直接出局。
+ */
+const STRICT_KEY_LINE_RE = /^\s*([^\s\-:，。！？；、,.!?;…“”‘’"']+?)\s*[:：]/;
+
+function isStrictKeyLine(line: string): boolean {
+    return STRICT_KEY_LINE_RE.test(line);
+}
 
 /** 参考块包装（XiTa 式文件引用围栏；空内容返回空串不入 messages）。 */
 export function wrapAsXiTaReference(content: string, title: string): string {
@@ -53,27 +56,19 @@ export function stripYamlFence(rawText: string, prefillContent?: string): string
 /**
  * 首行是否像「起手词之后该接上的那一行」。两条判据都是结构性的，不认死
  * 任何词：
- *   1. 块键段取自起手词本身——档案段起手词按 schema 首块拼，正文从块键
+ *   1. 块键段取自起手词本身——档案段起手词按目录首块拼，正文从块键
  *      起首＝模型把块头自己写了回来，直接接上即可；
- *   2. 首行是严格键行（键: 值形态，yaml.ts 单源判据）＝续写落在了首块的
- *      叶上（真实形态：目录现值的首叶，如「年龄: …」）。叶名不枚举——
- *      schema 首叶随目录改版变，枚举叶名在每次改首叶后就漏判一次；漏判
+ *   2. 首行是严格键行（键: 值形态）＝续写落在了首块的
+ *      叶上（真实形态：目录现值的首叶）。叶名不枚举——
+ *      首叶随目录改版变，枚举叶名在每次改首叶后就漏判一次；漏判
  *      的后果是首块头静默丢失、首块叶起首的正文没有头可接（曾只认
- *      「姓名」即此事故：目录首叶早已是「年龄」，冒烟夹具恰好也用
+ *      「姓名」即此事故：目录首叶早已不是「姓名」，冒烟夹具恰好也用
  *      「姓名」当首叶，把它洗绿了）。
  * 误黏边界（接受）：散文首行恰为「词: 」形态（如「例如: 」）会被当键行
  * 补头——概率与代价（多一个可解析的块头）都低于漏判（静默丢块头）。
  */
 function resumesPrefillHead(trimmed: string, prefillContent: string): boolean {
-    const prefillBlockKey = prefillContent.startsWith(PREFILL_FENCE)
-        ? prefillContent.slice(PREFILL_FENCE.length + 1).replace(/:$/, '')
-        : '';
-    // 块键切不出东西＝起手词只有围栏头（策展段就是这种起手词：schema 的
-    // 全部块键由模型自己续写，起手词里本来就没有块键可比）。这种起手词
-    // 之后模型必然是从围栏头接着写下去的，所以这一支恒真是有意的：把
-    // 空串交给 startsWith 会让块键判据整段空转，写成显式分支是让「恒真」
-    // 与「这里根本没有块键可比」在代码里分得开，改的人一眼看得见。
-    if (!prefillBlockKey) return true;
+    const prefillBlockKey = prefillContent.slice(PREFILL_FENCE.length + 1).replace(/:$/, '');
     if (trimmed.startsWith(prefillBlockKey)) return true;
     const newlineIdx = trimmed.indexOf('\n');
     return isStrictKeyLine(newlineIdx === -1 ? trimmed : trimmed.slice(0, newlineIdx));
